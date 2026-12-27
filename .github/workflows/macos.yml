@@ -1,0 +1,15 @@
+name: macOS DMG
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install qt
+      - run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --parallel
+      - run: '"$(brew --prefix qt)/bin/macdeployqt" build/RSCToolbar.app -dmg'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RSC-Antenna-Toolbar-macOS
+          path: build/RSCToolbar.dmg
