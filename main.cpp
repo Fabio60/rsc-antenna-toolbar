@@ -31,9 +31,9 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.3 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.3.1 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.3"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.3.1"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; station->addItems({"STN 1","STN 2","STN 3"}); top->addWidget(station); top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
@@ -47,7 +47,15 @@ public:
  for(int r=0;r<2;r++){
  auto *p=new QFrame; panels[r]=p; p->setObjectName("panel"); row->addWidget(p,1);
  auto *v=new QVBoxLayout(p);v->setContentsMargins(4,2,4,2);v->setSpacing(2);
- auto *head=new QHBoxLayout;v->addLayout(head);auto *slice=new QComboBox; slice->addItems({"A","B","C","D","E","F","G","H"});slice->setCurrentIndex(r?1:0); auto color=[slice](int i){QStringList colors{"#56b4ed","#e742de","#65d78c","#f5e522","#ee8d42","#aa8cf0","#8bd9df","#d1d6de"};slice->setStyleSheet("QComboBox{background:"+colors[i]+";color:#10131f;font-weight:bold;}");};connect(slice,&QComboBox::currentIndexChanged,p,color);color(slice->currentIndex());head->addWidget(slice);
+ auto *head=new QHBoxLayout;v->addLayout(head);auto *slice=new QPushButton; auto *sliceMenu=new QMenu(slice);
+ slice->setMenu(sliceMenu);slice->setMinimumWidth(38);
+ const QStringList letters{"A","B","C","D","E","F","G","H"};
+ const QStringList colors{"#56b4ed","#e742de","#65d78c","#f5e522","#ee8d42","#aa8cf0","#8bd9df","#d1d6de"};
+ auto select=[slice,letters,colors](int i){slice->setText(letters[i]+"  ▾");slice->setStyleSheet("QPushButton{background:"+colors[i]+";color:#10131f;font-weight:bold;padding:1px 5px;} QPushButton::menu-indicator{width:0px;image:none;}");};
+ sliceMenu->setStyleSheet("QMenu{background:#101b29;color:#e3edf6;border:1px solid #365069;padding:3px;} QMenu::item{padding:5px 22px 5px 8px;min-width:65px;} QMenu::item:selected{background:#087eb7;color:white;}");
+ auto *sliceGroup=new QActionGroup(sliceMenu);sliceGroup->setExclusive(true);
+ for(int i=0;i<letters.size();++i){QPixmap swatch(12,12);swatch.fill(QColor(colors[i]));auto *action=sliceMenu->addAction(QIcon(swatch),"Slice "+letters[i]);action->setCheckable(true);sliceGroup->addAction(action);action->setChecked(i==(r?1:0));connect(action,&QAction::triggered,slice,[select,i](){select(i);});}
+ select(r?1:0);head->addWidget(slice);
  head->addWidget(new QLabel(r?"R2  ·  21.200.000  USB":"R1  ·  3.833.400  USB"));head->addStretch();
  auto *lock=new QPushButton("LOCK");lock->setToolTip("Manual lock (demo)");lock->setCheckable(true);head->addWidget(lock);auto *ptt=new QPushButton("PTT TEST");ptt->setCheckable(true);ptt->hide(); auto *test=m->addAction(r?"Simulate PTT R2":"Simulate PTT R1");test->setCheckable(true);connect(test,&QAction::toggled,ptt,&QPushButton::setChecked);connect(ptt,&QPushButton::toggled,test,&QAction::setChecked);
  auto *status=new QLabel("READY");head->addWidget(status);
