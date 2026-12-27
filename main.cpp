@@ -5,30 +5,31 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar — DEMO"); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.2 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); top->addWidget(new QLabel("RSC"));
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.2"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; station->addItems({"STN 1","STN 2","STN 3"}); top->addWidget(station); top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
  connect(pin,&QPushButton::toggled,this,[this](bool b){setWindowFlag(Qt::WindowStaysOnTopHint,b);show();});
- auto *single=new QPushButton("1 Radio"); single->setCheckable(true); top->addWidget(single);
+ auto *single=new QPushButton("1 Radio"); single->setCheckable(true); top->addWidget(single); auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu); m->addAction("Fit screen width",this,[this](){auto a=screen()->availableGeometry();setGeometry(a.x(),a.bottom()-height()+1,a.width(),height());}); m->addAction("Restore compact width",this,[this](){resize(1050,height());}); menu->setMenu(m); auto *close=new QPushButton("×");top->addWidget(close);connect(close,&QPushButton::clicked,this,&QWidget::close);
  auto *row=new QHBoxLayout; root->addLayout(row); row->setSpacing(5);
  for(int r=0;r<2;r++){
  auto *p=new QFrame; panels[r]=p; p->setObjectName("panel"); row->addWidget(p,1);
  auto *v=new QVBoxLayout(p);v->setContentsMargins(4,2,4,2);v->setSpacing(2);
- auto *head=new QHBoxLayout;v->addLayout(head);auto *slice=new QLabel(r?" B ":" A ");slice->setStyleSheet(r?"background:#9b7730;color:white":"background:#247eac;color:white");head->addWidget(slice);
- head->addWidget(new QLabel(r?"21.250.000  USB":"14.195.000  USB"));head->addStretch();
- auto *lock=new QPushButton("LOCK");lock->setCheckable(true);head->addWidget(lock);auto *ptt=new QPushButton("PTT TEST");ptt->setCheckable(true);head->addWidget(ptt);
+ auto *head=new QHBoxLayout;v->addLayout(head);auto *slice=new QComboBox; slice->addItems({"A","B","C","D","E","F","G","H"});slice->setCurrentIndex(r?1:0); auto color=[slice](int i){QStringList colors{"#56b4ed","#e742de","#65d78c","#f5e522","#ee8d42","#aa8cf0","#8bd9df","#d1d6de"};slice->setStyleSheet("QComboBox{background:"+colors[i]+";color:#10131f;font-weight:bold;}");};connect(slice,&QComboBox::currentIndexChanged,p,color);color(slice->currentIndex());head->addWidget(slice);
+ head->addWidget(new QLabel(r?"R2  ·  21.200.000  USB":"R1  ·  3.833.400  USB"));head->addStretch();
+ auto *lock=new QPushButton("🔒");lock->setToolTip("Manual lock (demo)");lock->setCheckable(true);head->addWidget(lock);auto *ptt=new QPushButton("PTT TEST");ptt->setCheckable(true);ptt->hide(); auto *test=m->addAction(r?"Simulate PTT R2":"Simulate PTT R1");test->setCheckable(true);connect(test,&QAction::toggled,ptt,&QPushButton::setChecked);connect(ptt,&QPushButton::toggled,test,&QAction::setChecked);
  auto *status=new QLabel("READY");head->addWidget(status);
  auto *routes=new QWidget;v->addWidget(routes);auto *g=new QGridLayout(routes);g->setContentsMargins(0,0,0,0);g->setSpacing(2);
- for(int j=0;j<2;j++){g->addWidget(new QLabel(j?"RX":"TX"),j,0);auto *group=new QButtonGroup(routes);group->setExclusive(true);QStringList names=j?QStringList{"TX","EU","NA","SA","BVG"}:QStringList{"EU","NA","SA","AS","VERT"};for(int i=0;i<names.size();i++){auto *b=new QPushButton(names[i]);b->setCheckable(true);group->addButton(b,i);g->addWidget(b,j,i+1);b->setChecked(i==(j?0:r));if(!j&&i==3)b->setEnabled(false);}connect(station,&QComboBox::currentIndexChanged,group,[group,r,j](int){group->button(j?0:r)->setChecked(true);});}
+ for(int j=0;j<2;j++){auto *label=new QLabel(j?"RX":"TX");label->setStyleSheet(j?"color:#639fea;font-weight:bold;":"color:#f36a66;font-weight:bold;");g->addWidget(label,j,0);auto *group=new QButtonGroup(routes);group->setExclusive(true);QStringList names=r?(j?QStringList{"SAME TX","15m EU","15m NA","15m SA","15m AS"}:QStringList{"15m EU","15m NA","15m SA","15m AS","15m VERT"}):(j?QStringList{"SAME TX","80m BVG NE","80m BVG SW","80m BVG NW","80m BVG SE"}:QStringList{"80m V NW","80m V NE","80m V SW","80m V SE","80m DIPOLE"});for(int i=0;i<names.size();i++){auto *b=new QPushButton(names[i]);b->setCheckable(true);group->addButton(b,i);g->addWidget(b,j,i+1);b->setChecked(i==(j?0:r));if(!j&&i==3)b->setEnabled(false);}connect(station,&QComboBox::currentIndexChanged,group,[group,r,j](int){group->button(j?0:r)->setChecked(true);});}
  auto refresh=[=](){routes->setEnabled(!lock->isChecked()&&!ptt->isChecked());status->setText(ptt->isChecked()?"INHIBIT":lock->isChecked()?"LOCKED":"READY");};connect(lock,&QPushButton::toggled,p,refresh);connect(ptt,&QPushButton::toggled,p,refresh);connect(station,&QComboBox::currentIndexChanged,p,[=](int){lock->setChecked(false);ptt->setChecked(false);});
  }
  connect(single,&QPushButton::toggled,this,[this](bool b){panels[1]->setVisible(!b);});
- setStyleSheet("QWidget{background:#202327;color:#dce1e6;font-size:11px;} QFrame#panel{background:#191c20;border:1px solid #41464c;border-radius:3px;} QPushButton,QComboBox{background:#30353b;border:1px solid #484e55;border-radius:3px;padding:2px 6px;min-height:14px;} QPushButton:checked{background:#226b98;border-color:#429ac7;} QPushButton:disabled{color:#666b70;} QLabel{background:transparent;}");
- resize(1050,100);restoreGeometry(settings.value("geometry").toByteArray());
+ setStyleSheet("QWidget{background:#0d1722;color:#dce7ef;font-size:12px;} QFrame#panel{background:#10131f;border:1px solid #344b60;border-radius:3px;} QPushButton,QComboBox{background:#1d3043;border:1px solid #365069;border-radius:2px;padding:2px 6px;min-height:14px;font-weight:medium;} QPushButton:checked{background:#087eb7;border-color:#42b4e6;} QPushButton:disabled{color:#536273;} QLabel{background:transparent;} QMenu{background:#182939;color:#dce7ef;} QMenu::item:selected{background:#087eb7;}");
+ auto *handle=new QSizeGrip(this);top->addWidget(handle);resize(1050,100);restoreGeometry(settings.value("geometryV02").toByteArray());
  }
- void closeEvent(QCloseEvent *e) override{settings.setValue("geometry",saveGeometry());QWidget::closeEvent(e);}
+ bool eventFilter(QObject *obj,QEvent *event) override {if(event->type()==QEvent::MouseButtonPress){auto *e=static_cast<QMouseEvent*>(event);if(e->button()==Qt::LeftButton && windowHandle()){windowHandle()->startSystemMove();return true;}}return QWidget::eventFilter(obj,event);}
+ void closeEvent(QCloseEvent *e) override{settings.setValue("geometryV02",saveGeometry());QWidget::closeEvent(e);}
 };
 int main(int argc,char **argv){QApplication app(argc,argv);Toolbar w;w.show();return app.exec();}
