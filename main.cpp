@@ -64,24 +64,93 @@ static QRect dockPosition(QRect q,QRect area,int minWidth,int h){
 }
 // Antenna captions must not impose a minimum width on the whole window.
 class RouteButton final : public QPushButton {
+ // A network lock is not an antenna availability change. Draw the confirmed
+ // route while input is inhibited; only the requested button gets a rim.
+ bool waiting=false, refreshing=false, stale=false, available=true, managed=false;
+ QVariantAnimation fade;
+ qreal level=0;
+ static QColor blend(const QColor &a,const QColor &b,qreal t){
+  return QColor::fromRgbF(a.redF()+(b.redF()-a.redF())*t,
+                          a.greenF()+(b.greenF()-a.greenF())*t,
+                          a.blueF()+(b.blueF()-a.blueF())*t);
+ }
 public:
+ int antennaId=-1;
+ void setWaiting(bool on){if(waiting!=on){waiting=on;update();}}
+ void setReading(bool on,bool last){
+  if(refreshing==on && stale==last)return;
+  refreshing=on;stale=last;update();
+ }
+ void applyRoute(int id,bool usable,bool allow,bool selected,bool animate){
+  managed=true;
+  antennaId=id;
+  available=usable;
+  setEnabled(allow&&usable);
+  if(!animate || isChecked()!=selected){
+   fade.stop();
+   setChecked(selected);
+   const qreal target=selected?1.0:0.0;
+   if(animate && isVisible() && level!=target){
+    fade.setStartValue(level);
+    fade.setEndValue(target);
+    fade.start();
+   }else level=target;
+  }
+  update();
+ }
  explicit RouteButton(const QString &name):QPushButton(name){
   setAutoDefault(false);
   setObjectName("route");
   setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
   setMinimumWidth(0);
   setAccessibleName(name);
+  fade.setDuration(95);
+  fade.setEasingCurve(QEasingCurve::OutCubic);
+  connect(&fade,&QVariantAnimation::valueChanged,this,[this](const QVariant &v){
+   level=v.toReal();
+   update();
+  });
  }
  QSize minimumSizeHint() const override {return QSize(0,QPushButton::sizeHint().height());}
  QSize sizeHint() const override {return QSize(72,QPushButton::sizeHint().height());}
 protected:
+ // Demo uses the normal exclusive group. Live state comes only from the GET.
+ void nextCheckState() override {
+  if(!managed)QPushButton::nextCheckState();
+ }
  void paintEvent(QPaintEvent *) override {
-  QStyleOptionButton opt;
-  initStyleOption(&opt);
-  opt.text=fontMetrics().elidedText(text(),Qt::ElideRight,qMax(0,width()-8));
-  opt.text.replace("&","&&");
-  QStylePainter painter(this);
-  painter.drawControl(QStyle::CE_PushButton,opt);
+  const bool enabled=isEnabled();
+  const bool dim=!enabled && !(refreshing&&available);
+  const bool hover=enabled && underMouse();
+  const qreal t=managed?level:(isChecked()?1.0:0.0);
+  QColor base=dim?QColor("#162535"):hover?QColor("#29445a"):QColor("#1c3043");
+  QColor fill=blend(base,stale?QColor("#324254"):QColor("#0878aa"),t);
+  QColor edge=blend(hover?QColor("#58809b"):QColor("#365069"),
+                    stale?QColor("#64798a"):QColor("#45c9ee"),t);
+  if(enabled && isDown())fill=fill.darker(114);
+  if(waiting)edge=QColor("#ffc96b");
+  else if(hasFocus()&&enabled&&window()->testAttribute(Qt::WA_KeyboardFocusChange))edge=edge.lighter(135);
+  const QColor ink=stale&&isChecked()?QColor("#bdcbd8"):
+                   dim&&!isChecked()?QColor("#728399"):t>0.5?QColor("#ffffff"):QColor("#dce8f2");
+  QPainter p(this);
+  p.setRenderHint(QPainter::Antialiasing);
+  QLinearGradient bg(0,0,0,height());
+  bg.setColorAt(0,fill.lighter(110));
+  bg.setColorAt(1,fill.darker(106));
+  p.setBrush(bg);
+  p.setPen(QPen(edge,1));
+  p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),2.5,2.5);
+  p.setPen(ink);
+  const int room=qMax(0,width()-6);
+  QString caption=text();
+  // Prefer "BVG NW" to four indistinguishable "80m BVG…" captions.
+  if(fontMetrics().horizontalAdvance(caption)>room){
+   static const QRegularExpression bandPrefix(R"(^[0-9]+(?:[.,][0-9]+)?[mM]\s+)");
+   const auto match=bandPrefix.match(caption);
+   if(match.hasMatch())caption.remove(0,match.capturedLength());
+   caption=fontMetrics().elidedText(caption,Qt::ElideMiddle,room);
+  }
+  p.drawText(rect(),Qt::AlignCenter|Qt::TextSingleLine,caption);
  }
 };
 class Toolbar : public QWidget {
@@ -172,10 +241,26 @@ class Toolbar : public QWidget {
   bool operator==(const View &) const = default;
  };
  std::array<View,2> shown{};
+ std::array<std::array<QList<RouteButton*>,2>,2> buttons{};
+ QPointer<RouteButton> pending;
+ int pendingRadio=-1;
+ void endWait(int r){
+  if(pendingRadio!=r)return;
+  if(pending)pending->setWaiting(false);
+  pending.clear();
+  pendingRadio=-1;
+ }
+ std::array<bool,2> stalePanel{};
+ void refreshLook(int r,bool on,bool last=false){
+  stalePanel[r]=last;
+  for(const auto &row:buttons[r])for(auto *button:row)button->setReading(on,last);
+ }
  void clearGrid(int r){
+  endWait(r);
+  buttons[r]={};
   for(int col=1;col<grids[r]->columnCount();++col)grids[r]->setColumnStretch(col,0);
   shown[r]=View{};
-  liveRoutes[r]->setStyleSheet(QString());
+  stalePanel[r]=false;
   while(grids[r]->count()>0){
    auto *item=grids[r]->takeAt(0);
    delete item->widget();
@@ -193,9 +278,9 @@ class Toolbar : public QWidget {
   link->setText("● LIVE / "+status);
  }
  void hold(int r,const QString &reason){
+  endWait(r);
+  refreshLook(r,false,true);
   liveRoutes[r]->setEnabled(false);
-  if(shown[r].lf && liveRoutes[r]->styleSheet().isEmpty())
-   liveRoutes[r]->setStyleSheet("QPushButton:checked{background:#374454;border-color:#637489;color:#b9c9d8;}");
   states[r]->setText(shown[r].lf ? QString("LAST · ")+reason : reason);
  }
  void lostStation(const QString &status){
@@ -276,7 +361,13 @@ class Toolbar : public QWidget {
       clearGrid(r);
       grids[r]->addWidget(new QLabel(QString("…  %1 kHz").arg(lf)),0,0,2,2);
      }
-     hold(r,"WAIT");
+     if(shown[r].lf && !isTx(radio) && !stalePanel[r]){
+      // During a normal read-back keep the last confirmed colours, not the
+      // disabled palette. A failed GET still goes through hold().
+      refreshLook(r,true);
+      liveRoutes[r]->setEnabled(false);
+      states[r]->setText("WAIT");
+     }else hold(r,"WAIT");
     }
     freq[r]->setText(khz>0?QString("R%1 · %2 kHz %3").arg(r+1).arg(khz,0,'f',3).arg(str(radio,{"mode","radioMode","radio_mode"})):QString("R%1 · —").arg(r+1));
     if(isTx(radio)){states[r]->setText("TX");liveRoutes[r]->setEnabled(false);}
@@ -288,7 +379,9 @@ class Toolbar : public QWidget {
  void fetchRoutes(int sid,int ticket,bool allowBackground){
   if(ticket!=generation||sid!=st->currentData().toInt()){busy=false;poll();return;}
   const qint64 began=clockLive.elapsed();
-  const int r=pickRoute({radioBand(radiosNow[0]),radioBand(radiosNow[1])},
+  // Read back the requested panel first, still one request at a time.
+  const int r=(pendingRadio>=0 && urgent[pendingRadio] && radioBand(radiosNow[pendingRadio]))
+               ? pendingRadio : pickRoute({radioBand(radiosNow[0]),radioBand(radiosNow[1])},
                         urgent,dueAt,began,allowBackground);
   if(r<0){finishPoll();return;}
   urgent[r]=false;
@@ -347,8 +440,9 @@ class Toolbar : public QWidget {
   // delete widgets (including a button held down during a background GET).
   const auto rows=ctx.value("antennas").toArray();
   const View next{sid,lf,rx,txid,armed&&valid&&!tx,rows};
+  endWait(r);
+  refreshLook(r,false);
   if(shown[r]==next){
-   if(!liveRoutes[r]->styleSheet().isEmpty())liveRoutes[r]->setStyleSheet(QString());
    liveRoutes[r]->setEnabled(valid&&!tx);
    return true;
   }
@@ -362,34 +456,60 @@ class Toolbar : public QWidget {
    if(!flag(o.value("txOnly"))&&!flag(o.value("TXOnly")))items[1].append(o);
   }
   if(items[0].isEmpty()&&items[1].isEmpty())return false;
-  clearGrid(r);
+  // A change of selection, availability or interlock is not a layout change.
+  // Keep the existing widgets and the original click targets in that case.
+  bool reuse=shown[r].sid==sid && shown[r].lf==lf;
+  for(int j=0;j<2 && reuse;++j){
+   const auto &row=buttons[r][j];
+   reuse=row.size()==items[j].size();
+   for(int k=0;reuse && k<int(row.size());++k)
+    reuse=row[k]->antennaId==num(items[j][k].value("id"));
+  }
+  if(!reuse){
+   clearGrid(r);
+   const int columns=int(qMax(items[0].size(),items[1].size()));
+   for(int col=1;col<=columns;++col)g->setColumnStretch(col,1);
+  }
   shown[r]=next;
-  const int columns=int(qMax(items[0].size(),items[1].size()));
-  for(int col=1;col<=columns;++col)g->setColumnStretch(col,1);
   for(int j=0;j<2;j++){
-   auto *label=new QLabel(j?"RX":"TX");
-   label->setStyleSheet(j?"color:#639fea":"color:#f36a66");
-   g->addWidget(label,j,0);
+   if(!reuse){
+    auto *label=new QLabel(j?"RX":"TX");
+    label->setStyleSheet(j?"color:#639fea":"color:#f36a66");
+    g->addWidget(label,j,0);
+   }
    int col=1;
    for(const auto &o:items[j]){
     const int id=num(o.value("id"));
     QString name=str(o,{"shortName","ShortName","shortLabel","short","longName","LongName","name","label"});
     if(name.isEmpty())name=QString("ID %1").arg(id);
-    auto *b=new RouteButton(name);
-    b->setCheckable(true);
-    int authoritative=j?rx:txid;
-    b->setChecked(authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected")));
-    b->setEnabled(next.control&&flag(o.value("available")));
+    auto *b=reuse?buttons[r][j][col-1]:new RouteButton(name);
+    if(!reuse){
+     b->setCheckable(true);
+     buttons[r][j].append(b);
+     g->addWidget(b,j,col);
+    }else if(b->text()!=name){
+     b->setText(name);
+     b->setAccessibleName(name);
+    }
+    ++col;
+    const int authoritative=j?rx:txid;
+    const bool selected=authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected"));
+    b->applyRoute(id,flag(o.value("available")),next.control,selected,reuse);
     const auto reason=str(o,{"reason","availabilityReason"});
     b->setToolTip(reason.isEmpty()?name:name+" · "+reason);
-    g->addWidget(b,j,col++);
+    if(reuse)continue; // Already connected once for this STN/radio/LF/ID/mode.
     connect(b,&QPushButton::clicked,this,[this,sid,r,lf,id,j,b](){
-     b->setChecked(!b->isChecked());
      if(!armed||busy||!live||st->currentData().toInt()!=sid||!b->isEnabled()||
         shown[r].sid!=sid||shown[r].lf!=lf||!shown[r].control||
         isTx(radiosNow[r])||radioBand(radiosNow[r])!=lf)return;
      busy=true;
-     for(auto w:liveRoutes)w->setEnabled(false);
+     pending=b;
+     pendingRadio=r;
+     b->setWaiting(true);
+     for(int panel=0;panel<2;++panel){
+      if(liveRoutes[panel]->isEnabled())refreshLook(panel,true);
+      liveRoutes[panel]->setEnabled(false);
+     }
      QUrlQuery q;
      q.addQueryItem("station",QString::number(sid));
      q.addQueryItem("radio",QString::number(r+1));
@@ -397,15 +517,18 @@ class Toolbar : public QWidget {
      q.addQueryItem("id",QString::number(id));
      q.addQueryItem("mode",j?"RX":"TX");
      request("/api/profile-antennas/select-effective",q.toString(QUrl::FullyEncoded).toUtf8(),
-       [this](QJsonObject o,bool ok){
+       [this,r](QJsonObject o,bool ok){
         busy=false;
         dueAt={};
-        if(!ok||!flag(o.value("ok")))link->setToolTip(str(o,{"error","reason"}));
+        if(!ok||!flag(o.value("ok"))){
+         endWait(r);
+         link->setToolTip(str(o,{"error","reason"}));
+        }
         poll();
        });
     });
    }
-   if(col==1)g->addWidget(new QLabel("—"),j,1);
+   if(!reuse&&col==1)g->addWidget(new QLabel("—"),j,1);
   }
   liveRoutes[r]->setEnabled(valid&&!tx);
   return true;
@@ -413,9 +536,9 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.4.4 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.5 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.4"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.5"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
