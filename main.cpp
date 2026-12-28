@@ -4,31 +4,66 @@
 #ifdef Q_OS_MAC
 #include <ApplicationServices/ApplicationServices.h>
 #endif
-static QRect aetherWindow(){
+// Dock reads public window metadata only and moves our own toolbar.
+struct DockWindow {
+ QString owner;
+ qint64 id;
+ QRect rect;
+};
+static QList<DockWindow> visibleWindows(){
+ QList<DockWindow> result;
 #ifdef Q_OS_MAC
- if(!AXIsProcessTrusted()) return {};
  auto list=CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID);
- if(!list) return {};
- QRect best;
+ if(!list) return result;
  for(CFIndex i=0;i<CFArrayGetCount(list);++i){
- auto d=(CFDictionaryRef)CFArrayGetValueAtIndex(list,i);
- auto name=(CFStringRef)CFDictionaryGetValue(d,kCGWindowOwnerName);
- if(!name || CFStringCompare(name,CFSTR("AetherSDR"),kCFCompareCaseInsensitive)!=kCFCompareEqualTo) continue;
- int layer=-1; auto l=(CFNumberRef)CFDictionaryGetValue(d,kCGWindowLayer);if(l) CFNumberGetValue(l,kCFNumberIntType,&layer);
- if(layer!=0) continue;
- CGRect b{};auto bounds=(CFDictionaryRef)CFDictionaryGetValue(d,kCGWindowBounds);
- if(!bounds || !CGRectMakeWithDictionaryRepresentation(bounds,&b)) continue;
- QRect q(qRound(b.origin.x),qRound(b.origin.y),qRound(b.size.width),qRound(b.size.height));
- if(q.width()>600 && q.height()>300 && qint64(q.width())*q.height()>qint64(best.width())*best.height()) best=q;
+  auto d=(CFDictionaryRef)CFArrayGetValueAtIndex(list,i);
+  int layer=-1;
+  auto l=(CFNumberRef)CFDictionaryGetValue(d,kCGWindowLayer);
+  if(!l || !CFNumberGetValue(l,kCFNumberIntType,&layer) || layer!=0) continue;
+  qint64 id=0,pid=0;
+  auto number=(CFNumberRef)CFDictionaryGetValue(d,kCGWindowNumber);
+  auto process=(CFNumberRef)CFDictionaryGetValue(d,kCGWindowOwnerPID);
+  if(!number || !CFNumberGetValue(number,kCFNumberSInt64Type,&id) || id<=0) continue;
+  if(!process || !CFNumberGetValue(process,kCFNumberSInt64Type,&pid) || pid==QCoreApplication::applicationPid()) continue;
+  CGRect b{};
+  auto bounds=(CFDictionaryRef)CFDictionaryGetValue(d,kCGWindowBounds);
+  if(!bounds || !CGRectMakeWithDictionaryRepresentation(bounds,&b)) continue;
+  QRect q(qRound(b.origin.x),qRound(b.origin.y),qRound(b.size.width),qRound(b.size.height));
+  if(q.width()<320 || q.height()<150) continue;
+  auto name=(CFStringRef)CFDictionaryGetValue(d,kCGWindowOwnerName);
+  result.append(DockWindow{name ? QString::fromCFString(name) : QString("PID %1").arg(pid),id,q});
  }
- CFRelease(list);return best;
-#else
- return {};
+ CFRelease(list);
 #endif
+ return result;
+}
+static QRect dockWindow(const QList<DockWindow> &windows,qint64 selected){
+ QRect best;
+ for(const auto &w:windows){
+  if(selected){
+   if(w.id==selected) return w.rect;
+   continue;
+  }
+  auto key=w.owner.toLower();
+  key.replace(QChar(0x00e6),QStringLiteral("ae"));
+  key.remove(QRegularExpression("[^a-z0-9]"));
+  if(!key.startsWith("aethersdr")) continue;
+  const auto &q=w.rect;
+  if(qint64(q.width())*q.height()>qint64(best.width())*best.height()) best=q;
+ }
+ return best;
+}
+static QRect dockPosition(QRect q,QRect area,int minWidth,int h){
+ const int w=qMax(minWidth,qMin(q.width(),area.width()));
+ const int x=qBound(area.left(),q.x(),qMax(area.left(),area.right()+1-w));
+ int y=q.bottom()+2;
+ if(y+h>area.bottom()+1) y=q.bottom()-h+1;
+ y=qBound(area.top(),y,qMax(area.top(),area.bottom()+1-h));
+ return QRect(x,y,w,h);
 }
 class Toolbar : public QWidget {
  std::array<QWidget*,2> panels{};
- bool docking=false; bool hiddenByDock=false; bool closing=false;
+ bool docking=false; qint64 dockId=0; bool closing=false;
  QNetworkAccessManager net{this};
  QComboBox *st=nullptr; QLabel *link=nullptr;
  std::array<QWidget*,2> demoRoutes{},liveRoutes{};
@@ -64,18 +99,72 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.4 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.1 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.1"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; station->addItems({"STN 1","STN 2","STN 3"}); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
  connect(pin,&QPushButton::toggled,this,[this](bool b){setWindowFlag(Qt::WindowStaysOnTopHint,b);show();});
- auto *single=new QPushButton("1 Radio"); single->setCheckable(true); top->addWidget(single); auto *dock=new QPushButton("Dock");dock->setCheckable(true);top->addWidget(dock); auto *timer=new QTimer(this);timer->setInterval(350); connect(timer,&QTimer::timeout,this,[this](){if(!docking||closing)return;auto q=aetherWindow();if(q.isEmpty()){if(isVisible()){hiddenByDock=true;hide();}return;}auto *scr=QGuiApplication::screenAt(q.center());if(!scr)scr=QGuiApplication::primaryScreen();auto a=scr->availableGeometry();int h=height();int y=q.bottom()+2;if(y+h>a.bottom()+1)y=q.bottom()-h+1;QRect target(q.x(),y,q.width(),h);if(geometry()!=target)setGeometry(target);if(hiddenByDock){hiddenByDock=false;show();}});connect(dock,&QPushButton::toggled,this,[this,dock,timer](bool b){if(b){
-#ifdef Q_OS_MAC
- if(!AXIsProcessTrusted()){const void *keys[]={kAXTrustedCheckOptionPrompt};const void *vals[]={kCFBooleanTrue};auto opts=CFDictionaryCreate(kCFAllocatorDefault,keys,vals,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);AXIsProcessTrustedWithOptions(opts);CFRelease(opts);QMessageBox::information(this,"Auto Dock","Enable RSC Antenna Toolbar in macOS Privacy & Security > Accessibility, then click Dock again.");dock->setChecked(false);return;}
+ auto *single=new QPushButton("1 Radio"); single->setCheckable(true); top->addWidget(single); auto *dock=new QPushButton("Dock");
+ dock->setCheckable(true);
+ top->addWidget(dock);
+ auto *timer=new QTimer(this);
+ timer->setInterval(350);
+ auto track=[this,dock](){
+  if(!docking || closing) return;
+  auto q=dockWindow(visibleWindows(),dockId);
+  if(q.isEmpty()){
+   dock->setText("Dock …");
+   dock->setToolTip("Waiting for a visible window on this desktop. Use the gear menu to choose a window.");
+   return;
+  }
+  dock->setText("Dock ✓");
+  auto *scr=QGuiApplication::screenAt(q.center());
+  if(!scr) scr=screen();
+  if(!scr) return;
+  auto target=dockPosition(q,scr->availableGeometry(),qMax(minimumWidth(),minimumSizeHint().width()),height());
+  dock->setToolTip(target.intersects(q) ? "No room below: shorten the SDR window or use Pin." : "Following window. Click to detach.");
+  if(geometry()!=target) setGeometry(target);
+ };
+ connect(timer,&QTimer::timeout,this,track);
+ connect(dock,&QPushButton::toggled,this,[this,dock,timer,track](bool enabled){
+  docking=enabled;
+  if(enabled){
+   track();
+   timer->start();
+  }else{
+   timer->stop();
+   dockId=0;
+   dock->setText("Dock");
+   dock->setToolTip("Follow AetherSDR");
+  }
+ });
+#ifndef Q_OS_MAC
+ dock->setEnabled(false);
+ dock->setToolTip("Auto Dock requires macOS");
 #endif
- if(aetherWindow().isEmpty()){QMessageBox::information(this,"Auto Dock","No visible AetherSDR window found.");dock->setChecked(false);return;}docking=true;timer->start();}else{docking=false;timer->stop();if(hiddenByDock){hiddenByDock=false;show();}}}); auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu); m->addAction("Fit screen width",this,[this](){auto a=screen()->availableGeometry();setGeometry(a.x(),a.bottom()-height()+1,a.width(),height());}); m->addAction("Restore compact width",this,[this](){resize(1050,height());}); menu->setMenu(m); auto *close=new QPushButton("×");top->addWidget(close);connect(close,&QPushButton::clicked,this,&QWidget::close);
+ auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu);
+#ifdef Q_OS_MAC
+ m->addAction("Dock to window…",this,[this,dock,track](){
+  const auto windows=visibleWindows();
+  if(windows.isEmpty()){
+   QMessageBox::information(this,"Auto Dock","No regular windows found. Open AetherSDR on this desktop, outside full screen.");
+   return;
+  }
+  QStringList labels;
+  for(const auto &w:windows){
+   labels.append(QString("%1  ·  %2 × %3  ·  #%4").arg(w.owner).arg(w.rect.width()).arg(w.rect.height()).arg(w.id));
+  }
+  bool ok=false;
+  auto choice=QInputDialog::getItem(this,"Auto Dock","Select the main AetherSDR window:",labels,0,false,&ok);
+  auto i=labels.indexOf(choice);
+  if(!ok || i<0) return;
+  dockId=windows.at(i).id;
+  if(docking) track(); else dock->setChecked(true);
+ });
+#endif
+  m->addAction("Fit screen width",this,[this,dock](){dock->setChecked(false);auto a=screen()->availableGeometry();setGeometry(a.x(),a.bottom()-height()+1,a.width(),height());}); m->addAction("Restore compact width",this,[this,dock](){dock->setChecked(false);resize(1050,height());}); menu->setMenu(m); auto *close=new QPushButton("×");top->addWidget(close);connect(close,&QPushButton::clicked,this,&QWidget::close);
  auto *row=new QHBoxLayout; root->addLayout(row); row->setSpacing(5);
  for(int r=0;r<2;r++){
  auto *p=new QFrame; panels[r]=p; p->setObjectName("panel"); row->addWidget(p,1);
