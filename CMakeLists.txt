@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.21)
-project(RSCToolbar VERSION 0.4.3 LANGUAGES CXX)
+project(RSCToolbar VERSION 0.4.4 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network)
 qt_add_executable(RSCToolbar MACOSX_BUNDLE main.cpp)
 target_link_libraries(RSCToolbar PRIVATE Qt6::Widgets Qt6::Network)
-set_target_properties(RSCToolbar PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "RSC Antenna Toolbar" MACOSX_BUNDLE_GUI_IDENTIFIER "it.rsc.toolbar" MACOSX_BUNDLE_SHORT_VERSION_STRING "0.4.3")
+set_target_properties(RSCToolbar PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME "RSC Antenna Toolbar" MACOSX_BUNDLE_GUI_IDENTIFIER "it.rsc.toolbar" MACOSX_BUNDLE_SHORT_VERSION_STRING "0.4.4")
 
 if(APPLE)
  target_link_libraries(RSCToolbar PRIVATE "-framework ApplicationServices")
