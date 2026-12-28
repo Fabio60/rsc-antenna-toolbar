@@ -112,6 +112,35 @@ class Toolbar : public QWidget {
  }
  std::array<QJsonObject,2> radiosNow{};
  int generation=0;
+ // One outstanding HTTP operation, including writes. A slow server sets the pace.
+ QTimer pollTimer{this};
+ QElapsedTimer clockLive;
+ qint64 cycleStart=0;
+ static constexpr int stationMs=350;
+ std::array<qint64,2> dueAt{};
+ std::array<bool,2> urgent{};
+ static bool changedRoute(const QJsonObject &before,const QJsonObject &now){
+  for(const char *key:{"antennaState","antennaStatus","antenna_state","rxAntenna","txAntenna","routingMode"})
+   if(before.value(key)!=now.value(key))return true;
+  return false;
+ }
+ // Only refresh the oldest expired grid in the background. A changed LF takes priority.
+ static int pickRoute(const std::array<int,2> &bands,const std::array<bool,2> &changed,
+                      const std::array<qint64,2> &deadlines,qint64 now,bool allowBackground){
+  for(int r=0;r<2;++r)if(bands[r] && changed[r])return r;
+  int pick=-1;
+  if(allowBackground)for(int r=0;r<2;++r)
+   if(bands[r] && now>=deadlines[r] && (pick<0||deadlines[r]<deadlines[pick]))pick=r;
+  return pick;
+ }
+ void finishPoll(int delay=0){
+  busy=false;
+  if(!live||closing)return;
+  // Never run catch-up bursts after a slow reply; leave idle time on the Teensy.
+  const qint64 spent=clockLive.elapsed()-cycleStart;
+  const int rest=spent>=stationMs?150:qMax(100,stationMs-int(spent));
+  pollTimer.start(delay>0?delay:rest);
+ }
  void clearGrid(int r){
   while(grids[r]->count()>0){
    auto *item=grids[r]->takeAt(0);
@@ -121,7 +150,7 @@ class Toolbar : public QWidget {
   liveRoutes[r]->setEnabled(false);
  }
  void resetLive(QString status){
-  radiosNow={};
+  radiosNow={};dueAt={};urgent={};
   for(int r=0;r<2;++r){
    clearGrid(r);
    freq[r]->setText(QString("R%1 · —").arg(r+1));
@@ -131,12 +160,15 @@ class Toolbar : public QWidget {
  }
  void offline(){ resetLive("OFFLINE"); }
  void poll(){
-  if(!live||busy)return;
+  if(!live||busy||closing)return;
+  pollTimer.stop();
+  cycleStart=clockLive.elapsed();
   busy=true;
   const int ticket=generation;
   request("/api/stations",{},[this,ticket](QJsonObject data,bool ok){
    if(ticket!=generation){busy=false;poll();return;}
-   if(!ok){busy=false;offline();return;}
+   if(!ok){offline();finishPoll(2000);return;}
+   link->setToolTip(QString("GET stations: %1 ms").arg(clockLive.elapsed()-cycleStart));
    auto arr=data.value("routedStations").toArray();
    if(arr.isEmpty())arr=data.value("routed_stations").toArray();
    const int old=st->currentData().toInt();
@@ -164,7 +196,7 @@ class Toolbar : public QWidget {
    }
    const int sid=st->currentData().toInt();
    if(!online.contains(sid)||duplicates.contains(sid)){
-    busy=false;
+    finishPoll(1000);
     resetLive(duplicates.contains(sid)?"STN CONFLICT":arr.isEmpty()?"NO STN":"STN OFFLINE");
     return;
    }
@@ -185,29 +217,41 @@ class Toolbar : public QWidget {
    for(int r=0;r<2;++r){
     const auto &radio=radiosNow[r];
     double khz=rxKHz(radio);
-    if(!radioBand(radio) || radioBand(previousRadios[r])!=radioBand(radio) || isTx(previousRadios[r])!=isTx(radio)){
+    const int lf=radioBand(radio);
+    const bool contextChanged=radioBand(previousRadios[r])!=lf || isTx(previousRadios[r])!=isTx(radio);
+    if(!lf||contextChanged){
+     dueAt[r]=0;
      clearGrid(r);
      states[r]->setText(seen[r]>1?"CONFLICT":khz<=0?"NO DATA":radioBand(radio)?"…":"OUT OF BAND");
     }
+    urgent[r]=lf && (contextChanged || changedRoute(previousRadios[r],radio) || dueAt[r]==0);
+    if(urgent[r])liveRoutes[r]->setEnabled(false);
     freq[r]->setText(khz>0?QString("R%1 · %2 kHz %3").arg(r+1).arg(khz,0,'f',3).arg(str(radio,{"mode","radioMode","radio_mode"})):QString("R%1 · —").arg(r+1));
     if(isTx(radio)){states[r]->setText("TX");liveRoutes[r]->setEnabled(false);}
    }
-   fetchRoutes(sid,0,ticket);
+   fetchRoutes(sid,ticket,true);
   });
  }
  // H145 returns one effective context per GET. Serialize requests on the Teensy.
- void fetchRoutes(int sid,int r,int ticket){
+ void fetchRoutes(int sid,int ticket,bool allowBackground){
   if(ticket!=generation||sid!=st->currentData().toInt()){busy=false;poll();return;}
-  while(r<2&&!radioBand(radiosNow[r]))++r;
-  if(r==2){busy=false;return;}
+  const qint64 began=clockLive.elapsed();
+  const int r=pickRoute({radioBand(radiosNow[0]),radioBand(radiosNow[1])},
+                        urgent,dueAt,began,allowBackground);
+  if(r<0){finishPoll();return;}
+  urgent[r]=false;
   const int lf=radioBand(radiosNow[r]);
   QUrlQuery query;
   query.addQueryItem("station",QString::number(sid));
   query.addQueryItem("radio",QString::number(r+1));
   query.addQueryItem("lf",QString::number(lf));
-  request("/api/profile-antennas",{},[this,sid,r,lf,ticket](QJsonObject result,bool ok){
+  request("/api/profile-antennas",{},[this,sid,r,lf,ticket,began](QJsonObject result,bool ok){
    if(ticket!=generation||sid!=st->currentData().toInt()){busy=false;poll();return;}
    clearGrid(r);
+   const auto finished=clockLive.elapsed();
+   states[r]->setToolTip(QString("R%1 · GET profile: %2 ms · ciclo: %3 ms")
+                         .arg(r+1).arg(finished-began).arg(finished-cycleStart));
+   bool ready=false;
    if(!ok) states[r]->setText("PROFILE ERROR");
    else if(result.contains("profileLoaded")&&!flag(result.value("profileLoaded"))) states[r]->setText("NO PROFILE");
    else{
@@ -220,9 +264,14 @@ class Toolbar : public QWidget {
     }
     if(ctx.isEmpty())states[r]->setText("NO CONTEXT");
     else if(ctx.value("antennas").toArray().isEmpty())states[r]->setText("NO ANT");
-    else renderRoutes(sid,r,lf,ctx,result);
+    else {renderRoutes(sid,r,lf,ctx,result);ready=true;}
    }
-   fetchRoutes(sid,r+1,ticket);
+   // Never cache across STN/R/LF changes. Refresh unchanged routes as a
+   // fallback for interlocks or selections changed by another client.
+   // One prompt retry if the new context is not ready yet, then back off.
+   const int refreshMs=ready?(armed?1500:4000):((ok && !dueAt[r])?450:2000);
+   dueAt[r]=finished+refreshMs;
+   fetchRoutes(sid,ticket,false);
   },query);
  }
  void renderRoutes(int sid,int r,int lf,const QJsonObject &ctx,const QJsonObject &profile){
@@ -243,16 +292,16 @@ class Toolbar : public QWidget {
    if(flag(o.value("rxFound")))rx=num(o.value("rxId"));
    if(flag(o.value("txFound")))txid=num(o.value("txId"));
   }
- for(int j=0;j<2;j++){auto *label=new QLabel(j?"RX":"TX");label->setStyleSheet(j?"color:#639fea":"color:#f36a66");g->addWidget(label,j,0);int col=1;for(auto v:ctx.value("antennas").toArray()){auto o=v.toObject();if(flag(o.value(j?"txOnly":"rxOnly"))||flag(o.value(j?"TXOnly":"RXOnly")))continue;bool idOK=false;int id=o.value("id").toVariant().toInt(&idOK);if(!idOK||id<0)continue;QString name=str(o,{"shortName","ShortName","shortLabel","short","longName","LongName","name","label"});if(name.isEmpty())name=QString("ID %1").arg(id);auto *b=new QPushButton(name);b->setCheckable(true);int authoritative=j?rx:txid;b->setChecked(authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected")));b->setEnabled(armed&&valid&&!tx&&flag(o.value("available")));b->setToolTip(str(o,{"reason","availabilityReason"}));g->addWidget(b,j,col++);connect(b,&QPushButton::clicked,this,[this,sid,r,lf,id,j,b](){b->setChecked(!b->isChecked());if(!armed||busy||!live||st->currentData().toInt()!=sid||!b->isEnabled()||radioBand(radiosNow[r])!=lf)return;busy=true;for(auto w:liveRoutes)w->setEnabled(false);QUrlQuery q;q.addQueryItem("station",QString::number(sid));q.addQueryItem("radio",QString::number(r+1));q.addQueryItem("lf",QString::number(lf));q.addQueryItem("id",QString::number(id));q.addQueryItem("mode",j?"RX":"TX");request("/api/profile-antennas/select-effective",q.toString(QUrl::FullyEncoded).toUtf8(),[this](QJsonObject o,bool ok){busy=false;if(!ok||!flag(o.value("ok"))){link->setToolTip(str(o,{"error","reason"}));}poll();});});}
+ for(int j=0;j<2;j++){auto *label=new QLabel(j?"RX":"TX");label->setStyleSheet(j?"color:#639fea":"color:#f36a66");g->addWidget(label,j,0);int col=1;for(auto v:ctx.value("antennas").toArray()){auto o=v.toObject();if(flag(o.value(j?"txOnly":"rxOnly"))||flag(o.value(j?"TXOnly":"RXOnly")))continue;bool idOK=false;int id=o.value("id").toVariant().toInt(&idOK);if(!idOK||id<0)continue;QString name=str(o,{"shortName","ShortName","shortLabel","short","longName","LongName","name","label"});if(name.isEmpty())name=QString("ID %1").arg(id);auto *b=new QPushButton(name);b->setCheckable(true);int authoritative=j?rx:txid;b->setChecked(authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected")));b->setEnabled(armed&&valid&&!tx&&flag(o.value("available")));b->setToolTip(str(o,{"reason","availabilityReason"}));g->addWidget(b,j,col++);connect(b,&QPushButton::clicked,this,[this,sid,r,lf,id,j,b](){b->setChecked(!b->isChecked());if(!armed||busy||!live||st->currentData().toInt()!=sid||!b->isEnabled()||radioBand(radiosNow[r])!=lf)return;busy=true;for(auto w:liveRoutes)w->setEnabled(false);QUrlQuery q;q.addQueryItem("station",QString::number(sid));q.addQueryItem("radio",QString::number(r+1));q.addQueryItem("lf",QString::number(lf));q.addQueryItem("id",QString::number(id));q.addQueryItem("mode",j?"RX":"TX");request("/api/profile-antennas/select-effective",q.toString(QUrl::FullyEncoded).toUtf8(),[this](QJsonObject o,bool ok){busy=false;dueAt={};if(!ok||!flag(o.value("ok"))){link->setToolTip(str(o,{"error","reason"}));}poll();});});}
    if(col==1)g->addWidget(new QLabel("—"),j,1);
   }
  }
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.4.2 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.3 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.2"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.3"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
@@ -337,9 +386,12 @@ public:
  auto refresh=[=](){routes->setEnabled(!lock->isChecked()&&!ptt->isChecked());status->setText(ptt->isChecked()?"INHIBIT":lock->isChecked()?"LOCKED":"READY");};connect(lock,&QPushButton::toggled,p,refresh);connect(ptt,&QPushButton::toggled,p,refresh);connect(station,&QComboBox::currentIndexChanged,p,[=](int){lock->setChecked(false);ptt->setChecked(false);});
  }
  auto *control=m->addAction("Enable LIVE antenna control");control->setCheckable(true);control->setEnabled(false);
- connect(control,&QAction::toggled,this,[this](bool b){armed=b;for(auto w:liveRoutes)w->setEnabled(false);poll();});
+ connect(control,&QAction::toggled,this,[this](bool b){armed=b;++generation;dueAt={};for(auto w:liveRoutes)w->setEnabled(false);poll();});
  m->addAction("Connect RSC Server",this,[this,control](){if(busy)return;bool ok=false;auto host=QInputDialog::getText(this,"RSC Server","Server IP or hostname:",QLineEdit::Normal,settings.value("server","192.168.1.100").toString(),&ok).trimmed();if(!ok||host.isEmpty())return;QUrl u("http://"+host);if(!u.isValid()||u.host().isEmpty()||!u.userInfo().isEmpty()||!u.path().isEmpty())return;base=u;settings.setValue("server",host);live=true;armed=false;{QSignalBlocker block(control);control->setChecked(false);}control->setEnabled(true);for(int r=0;r<2;r++){demoRoutes[r]->hide();liveRoutes[r]->show();locks[r]->hide();slices[r]->hide();tests[r]->setEnabled(false);}offline();poll();});
- auto *pollTimer=new QTimer(this);pollTimer->setInterval(2000);connect(pollTimer,&QTimer::timeout,this,[this](){poll();});pollTimer->start();
+ clockLive.start();
+ pollTimer.setSingleShot(true);
+ pollTimer.setTimerType(Qt::PreciseTimer);
+ connect(&pollTimer,&QTimer::timeout,this,[this](){poll();});
  connect(st,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this,control](int){
   chosenByUser=true;
   if(!live){
