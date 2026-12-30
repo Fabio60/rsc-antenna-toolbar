@@ -5,6 +5,16 @@
 int checkPanels(){
  Toolbar w;
  if(w.live)throw std::runtime_error("Expected offline window");
+ const QRect area(0,0,1920,1080), target(25,30,1100,620), small(20,30,900,450);
+ const QList<DockWindow> samples{{"AetherSDR",301,target},{"ÆtherSDR",302,small},{"Other",303,area}};
+ if(dockWindow(samples,0)!=target || dockWindow(samples,302)!=small ||
+    !dockWindow(samples,999).isEmpty() || dockPosition(target,area,800,102)!=QRect(25,651,1100,102))
+   throw std::runtime_error("dock geometry or target");
+ w.resize(1120,128);
+ w.show();
+ QApplication::processEvents();
+ if(!w.grab().save("Toolbar-demo.png"))throw std::runtime_error("preview");
+ w.hide();
  int cycles=0;
  for(int local:{3,1}){
   const int remote=4-local;

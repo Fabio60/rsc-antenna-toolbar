@@ -13,6 +13,9 @@ struct DockWindow {
  qint64 id;
  QRect rect;
 };
+#ifdef Q_OS_WIN
+#include "WinDock.inc"
+#endif
 static QList<DockWindow> visibleWindows(){
  QList<DockWindow> result;
 #ifdef Q_OS_MAC
@@ -37,6 +40,8 @@ static QList<DockWindow> visibleWindows(){
   result.append(DockWindow{name ? QString::fromCFString(name) : QString("PID %1").arg(pid),id,q});
  }
  CFRelease(list);
+#elif defined(Q_OS_WIN)
+ EnumWindows(toolbarEnumWindow,reinterpret_cast<LPARAM>(&result));
 #endif
  return result;
 }
@@ -642,9 +647,12 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.4.6 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+  // Same non-native widget metrics and stylesheet on both desktop platforms.
+  if(!QApplication::style()->objectName().contains("fusion",Qt::CaseInsensitive))
+   QApplication::setStyle("Fusion");
+ setWindowTitle("RSC Antenna Toolbar v0.4.7 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.6"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; top->setSpacing(4); root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.7"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
@@ -683,12 +691,12 @@ public:
    dock->setToolTip("Follow AetherSDR");
   }
  });
-#ifndef Q_OS_MAC
+#if !defined(Q_OS_MAC) && !defined(Q_OS_WIN)
  dock->setEnabled(false);
  dock->setToolTip("Auto Dock requires macOS");
 #endif
  auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu);
-#ifdef Q_OS_MAC
+#if defined(Q_OS_MAC) || defined(Q_OS_WIN)
  m->addAction("Dock to window…",this,[this,dock,track](){
   const auto windows=visibleWindows();
   if(windows.isEmpty()){
@@ -712,7 +720,7 @@ public:
  for(int r=0;r<2;r++){
  auto *p=new QFrame; panels[r]=p; p->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred); p->setObjectName("panel"); row->addWidget(p,1);
  auto *v=new QVBoxLayout(p);v->setContentsMargins(4,2,4,2);v->setSpacing(2);
- auto *head=new QHBoxLayout;v->addLayout(head);auto *slice=new QPushButton; auto *sliceMenu=new QMenu(slice);
+ auto *head=new QHBoxLayout;head->setSpacing(4);v->addLayout(head);auto *slice=new QPushButton; auto *sliceMenu=new QMenu(slice);
  slice->setMenu(sliceMenu);slice->setMinimumWidth(38);
  const QStringList letters{"A","B","C","D","E","F","G","H"};
  const QStringList colors{"#56b4ed","#e742de","#65d78c","#f5e522","#ee8d42","#aa8cf0","#8bd9df","#d1d6de"};
@@ -787,5 +795,14 @@ public:
 #ifdef RSC_OFFLINE_PANE_TEST
 #include "tests/QtPanel.inc"
 #else
-int main(int argc,char **argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);Toolbar w;w.show();return app.exec();}
+int main(int argc,char **argv){QApplication app(argc,argv);
+ app.setQuitOnLastWindowClosed(false);
+ Toolbar w;
+ w.show();
+ // Explicit offline start check after deployment. No route or connection.
+ if(app.arguments().contains("--offline-check")){
+  app.processEvents();
+  return w.isVisible() && !w.grab().isNull() ? 0 : 1;
+ }
+ return app.exec();}
 #endif
