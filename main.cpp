@@ -171,7 +171,28 @@ class Toolbar : public QWidget {
  void request(QString path,QByteArray body,std::function<void(QJsonObject,bool)> done,QUrlQuery query=QUrlQuery()){
  QUrl u=base;u.setPath(path);u.setQuery(query);QNetworkRequest req(u);req.setTransferTimeout(4000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
  QNetworkReply *reply;if(body.isEmpty())reply=net.get(req);else{req.setHeader(QNetworkRequest::ContentTypeHeader,"application/x-www-form-urlencoded");reply=net.post(req,body);}
- connect(reply,&QNetworkReply::finished,this,[reply,done](){auto doc=QJsonDocument::fromJson(reply->readAll());bool ok=reply->error()==QNetworkReply::NoError&&doc.isObject();reply->deleteLater();done(doc.object(),ok);});
+ auto started=QDateTime::currentMSecsSinceEpoch();
+ connect(reply,&QNetworkReply::finished,this,[this,reply,done,started](){
+  const auto raw=reply->readAll();
+  QJsonParseError parse;
+  const auto doc=QJsonDocument::fromJson(raw,&parse);
+  const bool ok=reply->error()==QNetworkReply::NoError&&doc.isObject();
+  const QString info=QString("%1 %2 HTTP=%3 time=%4ms bytes=%5 network=%6 JSON=%7")
+   .arg(reply->operation()==QNetworkAccessManager::GetOperation?"GET":"POST")
+   .arg(reply->url().toString()).arg(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt())
+   .arg(QDateTime::currentMSecsSinceEpoch()-started).arg(raw.size())
+   .arg(reply->errorString()).arg(parse.errorString());
+  if(!ok){
+   link->setToolTip(info);
+   qWarning().noquote()<<info;
+   QFile log(QDir::homePath()+"/RSC-Toolbar-diagnostic.log");
+   if(log.open(QIODevice::WriteOnly|QIODevice::Append|QIODevice::Text)){
+    QTextStream out(&log);
+    out<<QDateTime::currentDateTime().toString(Qt::ISODateWithMs)<<" "<<info<<" body="<<QString::fromUtf8(raw.left(256))<<"\n";
+   }
+  }
+  reply->deleteLater();done(doc.object(),ok);
+ });
  }
  // H145 FrequencyNormalizer::toLF: the profile key is not the tuned frequency.
  static int bandKey(int khz){
@@ -536,9 +557,10 @@ class Toolbar : public QWidget {
  QSettings settings{"RSC","AntennaToolbar"};
 public:
  Toolbar(){
- setWindowTitle("RSC Antenna Toolbar v0.4.5 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
+ setWindowTitle("RSC Antenna Toolbar v0.4.6 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.5"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.6"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
