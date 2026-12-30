@@ -231,6 +231,8 @@ class Toolbar : public QWidget {
  static constexpr int stationMs=350;
  std::array<qint64,2> dueAt{};
  std::array<bool,2> urgent{};
+ QJsonValue liveRevision;
+ qint64 nextLiveCheck=0;
  static bool changedRoute(const QJsonObject &before,const QJsonObject &now){
   for(const char *key:{"antennaState","antennaStatus","antenna_state","rxAntenna","txAntenna","routingMode"})
    if(before.value(key)!=now.value(key))return true;
@@ -290,7 +292,7 @@ class Toolbar : public QWidget {
   liveRoutes[r]->setEnabled(false);
  }
  void resetLive(QString status){
-  radiosNow={};dueAt={};urgent={};
+  radiosNow={};dueAt={};urgent={};liveRevision=QJsonValue();nextLiveCheck=0;
   for(int r=0;r<2;++r){
    clearGrid(r);
    freq[r]->setText(QString("R%1 · —").arg(r+1));
@@ -393,7 +395,23 @@ class Toolbar : public QWidget {
     freq[r]->setText(khz>0?QString("R%1 · %2 kHz %3").arg(r+1).arg(khz,0,'f',3).arg(str(radio,{"mode","radioMode","radio_mode"})):QString("R%1 · —").arg(r+1));
     if(isTx(radio)){states[r]->setText("TX");liveRoutes[r]->setEnabled(false);}
    }
-   fetchRoutes(sid,ticket,true);
+   if(clockLive.elapsed()<nextLiveCheck){fetchRoutes(sid,ticket,true);return;}
+   nextLiveCheck=clockLive.elapsed()+900;
+   request("/api/profile-live",{},[this,sid,ticket](QJsonObject snapshot,bool ok){
+    if(ticket!=generation||sid!=st->currentData().toInt()){busy=false;poll();return;}
+    if(ok){
+     QJsonValue rev;
+     for(const char *key:{"revision","rev","slotRevision","slotsRevision","slotTableRevision","routingRevision","liveRevision"}){
+      if(snapshot.contains(key)){rev=snapshot.value(key);break;}
+     }
+     if(!rev.isNull()&&!rev.isUndefined()&&rev!=liveRevision){
+      liveRevision=rev;
+      for(int r=0;r<2;++r)if(radioBand(radiosNow[r]))urgent[r]=true;
+      qInfo()<<"RSC global revision"<<rev;
+     }
+    }
+    fetchRoutes(sid,ticket,true);
+   });
   });
  }
  // H145 returns one effective context per GET. Serialize requests on the Teensy.
@@ -435,7 +453,7 @@ class Toolbar : public QWidget {
    // Never cache across STN/R/LF changes. Refresh unchanged routes as a
    // fallback for interlocks or selections changed by another client.
    // One prompt retry if the new context is not ready yet, then back off.
-   const int refreshMs=ready?(armed?1500:4000):((ok && !dueAt[r])?450:2000);
+   const int refreshMs=ready?1500:((ok && !dueAt[r])?450:2000);
    dueAt[r]=finished+refreshMs;
    fetchRoutes(sid,ticket,false);
   },query);
@@ -461,6 +479,17 @@ class Toolbar : public QWidget {
   // delete widgets (including a button held down during a background GET).
   const auto rows=ctx.value("antennas").toArray();
   const View next{sid,lf,rx,txid,armed&&valid&&!tx,rows};
+  if(shown[r].sid==sid && shown[r].lf==lf){
+   for(const auto v:rows){const auto o=v.toObject();
+    for(const auto old:shown[r].rows){const auto p=old.toObject();
+     if(p.value("id")==o.value("id") && flag(p.value("available"))!=flag(o.value("available"))){
+      const QString line=QString("%1 S%2/R%3 lf=%4 id=%5 %6 -> %7").arg(QDateTime::currentDateTime().toString(Qt::ISODateWithMs)).arg(sid).arg(r+1).arg(lf).arg(num(o.value("id"))).arg(flag(p.value("available"))?"FREE":"BUSY").arg(flag(o.value("available"))?"FREE":"BUSY");
+      QFile log(QDir::homePath()+"/RSC-Toolbar-diagnostic.log");if(log.open(QIODevice::Append|QIODevice::Text)){log.write(line.toUtf8());log.write("\n");}
+      break;
+     }
+    }
+   }
+  }
   endWait(r);
   refreshLook(r,false);
   if(shown[r]==next){
@@ -558,9 +587,9 @@ class Toolbar : public QWidget {
 public:
  Toolbar(){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.6 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.7 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.6"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.7"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
