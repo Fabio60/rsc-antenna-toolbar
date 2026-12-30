@@ -546,7 +546,18 @@ class Toolbar : public QWidget {
     const bool selected=authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected"));
     b->applyRoute(id,flag(o.value("available")),next.control,selected,reuse);
     const auto reason=str(o,{"reason","availabilityReason"});
-    b->setToolTip(reason.isEmpty()?name:name+" · "+reason);
+    const QString detail=QString("%1 | S%2/R%3 | LF %4 | %5 | ID %6 | available=%7 | selected=%8 | RX=%9 TX=%10 | revision=%11 | reason=%12")
+      .arg(name).arg(sid).arg(r+1).arg(lf).arg(j?"RX":"TX").arg(id)
+      .arg(flag(o.value("available"))?"true":"false").arg(selected?"true":"false")
+      .arg(rx).arg(txid).arg(ctx.value("slotRevision").toVariant().toString()).arg(reason);
+    const QString raw=QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    b->setToolTip(detail+"\n"+raw);
+    if(!flag(o.value("available")) && j==0){
+     QFile log(QDir::homePath()+"/RSC-Toolbar-diagnostic.log");
+     if(log.open(QIODevice::Append|QIODevice::Text)){
+      log.write((QDateTime::currentDateTime().toString(Qt::ISODateWithMs)+" SNAPSHOT "+detail+" "+raw+"\n").toUtf8());
+     }
+    }
     if(reuse)continue; // Already connected once for this STN/radio/LF/ID/mode.
     connect(b,&QPushButton::clicked,this,[this,sid,r,lf,id,j,b](){
      if(!armed||busy||!live||st->currentData().toInt()!=sid||!b->isEnabled()||
@@ -587,9 +598,9 @@ class Toolbar : public QWidget {
 public:
  Toolbar(){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.7 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.8 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.7"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.8"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
