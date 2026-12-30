@@ -1,0 +1,53 @@
+// Compiled ONLY in RSCPanelCheck; the normal product has its original main().
+// Uses real Qt buttons with handcrafted controller data. No live session.
+#include <stdexcept>
+#include <iostream>
+int checkPanels(){
+ Toolbar w;
+ if(w.live)throw std::runtime_error("Expected offline window");
+ int cycles=0;
+ for(int local:{3,1}){
+  const int remote=4-local;
+  for(int r:{0,1}){
+   const int lf=r?3500:1800;
+   w.radiosNow[r]=QJsonObject{{"valid",true},{"rxKHz",lf+50},{"tx",false}};
+   auto render=[&](bool free,bool control,bool tx,int revision){
+    w.armed=control;
+    QJsonObject a{{"id",42},{"shortName","TEST"},{"available",free},
+      {"rxOnly",false},{"txOnly",false},{"rxSelected",false},{"txSelected",false},
+      {"ownerStation",free?0:remote},{"ownerRadio",free?0:1},
+      {"reason",free?"AVAILABLE":"INUSE_CONFLICT"}};
+    QJsonObject ctx{{"station",local},{"radio",r+1},{"lf",lf},{"tx",tx},{"antennas",QJsonArray{a}}};
+    QJsonObject catalogue{{"profileLoaded",true},{"slotRevision",revision}};
+    if(!w.renderRoutes(local,r,lf,ctx,catalogue))throw std::runtime_error("panel rejected");
+   };
+   render(false,true,false,120);
+   for(int j:{0,1}){
+    if(w.buttons[r][j].size()!=1 || w.buttons[r][j].front()->isEnabled())
+     throw std::runtime_error("busy should be disabled");
+   }
+   auto txButton=w.buttons[r][0].front(),rxButton=w.buttons[r][1].front();
+   for(int i=0;i<8;i++){
+    const int rev=121+i;
+    render(false,true,false,rev);
+    if(txButton->isEnabled()||rxButton->isEnabled() ||
+       !txButton->toolTip().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("occupied");
+    render(true,true,false,rev);
+    if(w.buttons[r][0].front()!=txButton || w.buttons[r][1].front()!=rxButton ||
+       !txButton->isEnabled()||!rxButton->isEnabled() ||
+       txButton->toolTip().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("release");
+    ++cycles;
+   }
+   render(true,false,false,142);
+   if(txButton->isEnabled()||rxButton->isEnabled())throw std::runtime_error("monitor");
+   render(true,true,true,143);
+   if(txButton->isEnabled()||rxButton->isEnabled())throw std::runtime_error("PTT");
+  }
+ }
+ std::cout<<"QT PANEL PASS "<<cycles<<" 160/80 RX+TX, STN 1 <-> STN 3, monitor and TX lock."<<std::endl;
+ return 0;
+}
+int main(int argc,char **argv){
+ QApplication app(argc,argv);
+ try{return checkPanels();}catch(const std::exception& e){std::cerr<<e.what()<<std::endl;return 1;}
+}
