@@ -1,5 +1,8 @@
 name: macOS DMG
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches-ignore: ['test/toolbar-0.4.8-windows-x64']
+  workflow_dispatch:
 jobs:
   build:
     runs-on: macos-latest

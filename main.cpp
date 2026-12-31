@@ -11,6 +11,9 @@ struct DockWindow {
  qint64 id;
  QRect rect;
 };
+#ifdef Q_OS_WIN
+#include "WinDock.inc"
+#endif
 static QList<DockWindow> visibleWindows(){
  QList<DockWindow> result;
 #ifdef Q_OS_MAC
@@ -35,6 +38,8 @@ static QList<DockWindow> visibleWindows(){
   result.append(DockWindow{name ? QString::fromCFString(name) : QString("PID %1").arg(pid),id,q});
  }
  CFRelease(list);
+#elif defined(Q_OS_WIN)
+ EnumWindows(toolbarEnumWindow,reinterpret_cast<LPARAM>(&result));
 #endif
  return result;
 }
@@ -154,6 +159,9 @@ protected:
  }
 };
 class Toolbar : public QWidget {
+#ifdef RSC_OFFLINE_PANE_TEST
+ friend int checkPanels();
+#endif
  std::array<QWidget*,2> panels{};
  bool docking=false; qint64 dockId=0; bool closing=false;
  QNetworkAccessManager net{this};
@@ -545,14 +553,17 @@ class Toolbar : public QWidget {
     const int authoritative=j?rx:txid;
     const bool selected=authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected"));
     b->applyRoute(id,flag(o.value("available")),next.control,selected,reuse);
-    const auto reason=str(o,{"reason","availabilityReason"});
+    auto reason=str(o,{"reason","availabilityReason"});
+    const int owner=num(o.value("ownerStation")), ownerRadio=num(o.value("ownerRadio"));
+    if(!flag(o.value("available")) && owner>0 && ownerRadio>0)
+     reason+=QString(" S%1/R%2").arg(owner).arg(ownerRadio);
     const QString detail=QString("%1 | S%2/R%3 | LF %4 | %5 | ID %6 | available=%7 | selected=%8 | RX=%9 TX=%10 | revision=%11 | reason=%12")
       .arg(name).arg(sid).arg(r+1).arg(lf).arg(j?"RX":"TX").arg(id)
       .arg(flag(o.value("available"))?"true":"false").arg(selected?"true":"false")
-      .arg(rx).arg(txid).arg(ctx.value("slotRevision").toVariant().toString()).arg(reason);
+      .arg(rx).arg(txid).arg(profile.value("slotRevision").toVariant().toString()).arg(reason);
     const QString raw=QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
-    b->setToolTip(detail+"\n"+raw);
-    if(!flag(o.value("available")) && j==0){
+    b->setToolTip((detail+"\n"+raw).toHtmlEscaped().prepend("<pre>").append("</pre>"));
+    if(!flag(o.value("available")) && (j==0 || flag(o.value("rxOnly")) || flag(o.value("RXOnly")))){
      QFile log(QDir::homePath()+"/RSC-Toolbar-diagnostic.log");
      if(log.open(QIODevice::Append|QIODevice::Text)){
       log.write((QDateTime::currentDateTime().toString(Qt::ISODateWithMs)+" SNAPSHOT "+detail+" "+raw+"\n").toUtf8());
@@ -639,12 +650,12 @@ public:
    dock->setToolTip("Follow AetherSDR");
   }
  });
-#ifndef Q_OS_MAC
+#if !defined(Q_OS_WIN) && !defined(Q_OS_MAC)
  dock->setEnabled(false);
  dock->setToolTip("Auto Dock requires macOS");
 #endif
  auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu);
-#ifdef Q_OS_MAC
+#if defined(Q_OS_MAC) || defined(Q_OS_WIN)
  m->addAction("Dock to window…",this,[this,dock,track](){
   const auto windows=visibleWindows();
   if(windows.isEmpty()){
@@ -740,4 +751,18 @@ public:
   if(!docking && event->type()==QEvent::MouseButtonPress){auto *e=static_cast<QMouseEvent*>(event);if(e->button()==Qt::LeftButton && windowHandle()){windowHandle()->startSystemMove();return true;}}return QWidget::eventFilter(obj,event);}
  void closeEvent(QCloseEvent *e) override{closing=true;settings.setValue("geometryV03",saveGeometry());QWidget::closeEvent(e);QApplication::quit();}
 };
-int main(int argc,char **argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);Toolbar w;w.show();return app.exec();}
+#ifdef RSC_OFFLINE_PANE_TEST
+#include "tests/QtPanel.inc"
+#else
+int main(int argc,char **argv){
+ QApplication app(argc,argv);
+ app.setQuitOnLastWindowClosed(false);
+ Toolbar w;
+ w.show();
+ if(app.arguments().contains("--offline-check")){
+  app.processEvents();
+  return w.isVisible() && !w.grab().isNull() ? 0 : 1;
+ }
+ return app.exec();
+}
+#endif

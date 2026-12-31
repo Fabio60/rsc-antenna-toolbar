@@ -1,0 +1,23 @@
+RSC Antenna Toolbar 0.4.8 | Windows x64 | Toolbar autonoma
+
+Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
+solo l'eseguibile. Non servono DXLog, Custom Form, Qt SDK o un servizio locale.
+Build di prova non firmata.
+
+Si avvia in DEMO / OFFLINE. Scegli la tua STN, poi ⚙ > Connect RSC Server
+e inserisci l'IP dello stesso RSC. Inizia in MONITOR: verifica la stazione,
+la frequenza e lo stato delle antenne. Il comando Enable LIVE antenna control
+è manuale. Un cambio di STN disarma i comandi. Non usare il medesimo STN per
+due pannelli in controllo contemporaneamente durante il confronto.
+Dock prova a seguire automaticamente AetherSDR; per un altro programma usa
+⚙ > Dock to window… e scegli la finestra principale visibile. Pin tiene
+la toolbar in primo piano anche senza Dock. “1 Radio” nasconde R2.
+
+Controllo a banco con trasmissione inibita, entrambe le STN in 80 o 160 m:
+1. Dalla STN 1 occupa e poi libera un'antenna condivisa cambiando antenna.
+2. Sulla STN 3 verifica che sparisca l'indicatore di occupato, senza
+   cambiare banda o fare clic. In MONITOR i comandi restano disabilitati.
+3. Ripeti in senso inverso e con la seconda radio. Ripeti con R1 e R2 su
+   bande diverse. L'RSC resta l'unica autorità per disponibilità e blocchi.
+Nessuna modifica al firmware o alle DLL DXLog. Se stai usando la Custom Form
+su STN 1, non serve avviare anche la toolbar autonoma sulla stessa stazione.
