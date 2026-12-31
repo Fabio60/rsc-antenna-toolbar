@@ -17,29 +17,59 @@
   saveRouteKeys(file,1,map);
   const auto copy=loadRouteKeys(file,1);
   require(copy.size()==2 && copy.value(pos).sameKey(chord) && copy.value(txpos).sameKey(single),"key settings");
-  // Recreate the interesting parts of the reported /api/stations response.
-  // Local and routed R1/R2 deliberately share bands and frequencies.
+  // /api/stations: the primary Flex snapshot is labelled 1 but belongs to
+  // routed STN 3. STN 1 is UDP, even on the same pair of bands.
   const QByteArray raw=R"FIXTURE({
     "localStation":{"station":1,"identity":"STN1","online":true,"radios":[
-      {"id":1,"valid":true,"rxKHz":21250,"txKHz":21250,"rxAntenna":"15m USA"},
-      {"id":2,"valid":true,"rxKHz":7167,"txKHz":7167,"rxAntenna":"40m Yagi 3el"}]},
-    "routedStations":[{"station":3,"online":true,"radios":[
-      {"id":1,"valid":true,"rxKHz":21250,"tx":false,"rxAntenna":"15m SA"},
-      {"id":2,"valid":true,"rxKHz":7167,"tx":false,"rxAntenna":"40m Dipolo"}]},
-     {"station":2,"online":true,"radios":[{"id":1,"valid":true,"rxKHz":14199},
-                                         {"id":2,"valid":false,"rxKHz":0}]}]
+      {"id":1,"valid":true,"rxKHz":3764,"rxAntenna":"80m BVG NW"},
+      {"id":2,"valid":true,"rxKHz":1852,"rxAntenna":"160m V SE"}]},
+    "routedStations":[
+      {"station":1,"source":"UDP","device":"RUN","online":true,"radios":[
+        {"id":1,"valid":true,"rxKHz":3500,"rxAntenna":"80m BVG NW"},
+        {"id":2,"valid":true,"rxKHz":1809,"rxAntenna":"160m V SE"}]},
+      {"station":3,"source":"FLEXRADIO","device":"FLEX-8600","online":true,"radios":[
+        {"id":1,"valid":true,"rxKHz":3764,"rxAntenna":"80m V SE"},
+        {"id":2,"valid":true,"rxKHz":1852,"rxAntenna":"160m V NW"}]},
+      {"station":2,"source":"FLEXRADIO","device":"FLEX-8400","online":true,"radios":[
+        {"id":1,"valid":true,"rxKHz":14200},{"id":2,"valid":false,"rxKHz":0}]}]
   })FIXTURE";
   const auto json=QJsonDocument::fromJson(raw).object();
   const auto frame=Toolbar::stationFrame(json);
   const auto a1=Toolbar::stationRadios(frame,1),a3=Toolbar::stationRadios(frame,3);
+  const auto a2=Toolbar::stationRadios(frame,2);
   auto check=[](bool pass,const char *label){if(!pass)throw std::runtime_error(label);};
-  check(frame.online.size()==3 && frame.problem(1).isEmpty(),"local + two routed stations");
-  check(Toolbar::rxKHz(a1[0])==21250 && Toolbar::rxKHz(a1[1])==7167,"local frequencies");
-  check(Toolbar::radioBand(a1[0])==21000 && Toolbar::radioBand(a1[1])==7000,"local band keys");
-  check(a1[0].value("rxAntenna").toString()=="15m USA" && a1[1].value("rxAntenna").toString()=="40m Yagi 3el" &&
-        a3[0].value("rxAntenna").toString()=="15m SA" && a3[1].value("rxAntenna").toString()=="40m Dipolo","same frequency, separate antennas");
-  check(Toolbar::radioBand(Toolbar::stationRadios(frame,2)[1])==0,"R2 unavailable");
-  auto local=json.value("localStation").toObject();
+  check(frame.online.size()==3 && frame.duplicates.isEmpty(),"three independent routes");
+  check(Toolbar::rxKHz(a1[0])==3500 && Toolbar::rxKHz(a1[1])==1809,"STN 1 UDP");
+  check(Toolbar::rxKHz(a3[0])==3764 && Toolbar::rxKHz(a3[1])==1852,"STN 3 Flex");
+  check(Toolbar::rxKHz(a2[0])==14200 && Toolbar::radioBand(a2[1])==0,"STN 2 R2 unavailable");
+  check(Toolbar::radioBand(a1[0])==3500 && Toolbar::radioBand(a1[1])==1800,"80/160 band keys");
+  check(a1[0].value("rxAntenna").toString()=="80m BVG NW" && a1[1].value("rxAntenna").toString()=="160m V SE" &&
+        a3[0].value("rxAntenna").toString()=="80m V SE" && a3[1].value("rxAntenna").toString()=="160m V NW","independent antennas");
+  const auto local=json.value("localStation").toObject();
+  const auto routedRows=json.value("routedStations").toArray();
+  auto udp=routedRows.at(0).toObject(),flex=routedRows.at(1).toObject();
+  const auto secondary=routedRows.at(2).toObject();
+  // Change STN 3 R1 (and the mirrored snapshot), then STN 1 R2.
+  auto tuned=[](QJsonObject row,int index,int khz){
+   auto radios=row.value("radios").toArray();
+   auto channel=radios.at(index).toObject();
+   channel.insert("rxKHz",khz);
+   radios.replace(index,channel);
+   row.insert("radios",radios);
+   return row;
+  };
+  auto changedLocal=tuned(local,0,7100);
+  flex=tuned(flex,0,7100);
+  auto changed=Toolbar::stationFrame(QJsonObject{{"routedStations",QJsonArray{secondary,flex,udp}},{"localStation",changedLocal}});
+  check(Toolbar::stationRadios(changed,1)==a1 && Toolbar::rxKHz(Toolbar::stationRadios(changed,3)[0])==7100,
+        "STN 3 band change must not change STN 1");
+  const auto changed3=Toolbar::stationRadios(changed,3);
+  auto reverse=Toolbar::stationFrame(QJsonObject{{"routedStations",QJsonArray{flex,tuned(udp,1,21250),secondary}},{"localStation",changedLocal}});
+  check(Toolbar::stationRadios(reverse,3)==changed3 && Toolbar::rxKHz(Toolbar::stationRadios(reverse,1)[1])==21250,
+        "STN 1 band change must not change STN 3");
+  const auto equalBands=Toolbar::stationFrame(QJsonObject{{"routedStations",QJsonArray{tuned(tuned(udp,0,3764),1,1852),routedRows.at(1).toObject()}}});
+  check(Toolbar::stationRadios(equalBands,1)[1].value("rxAntenna").toString()=="160m V SE" &&
+        Toolbar::stationRadios(equalBands,3)[1].value("rxAntenna").toString()=="160m V NW","same frequency, separate antennas");
   auto duplicateRadio=local;
   auto channels=local.value("radios").toArray();
   channels.append(channels.at(0).toObject());
@@ -50,20 +80,24 @@
   check(tallies[0]==2 && both[0].isEmpty() && tallies[1]==1 && !both[1].isEmpty(),"duplicate radio isolated");
   const auto localOnly=Toolbar::stationFrame(QJsonObject{{"localStation",local}});
   check(localOnly.online.size()==1 && localOnly.problem(1).isEmpty(),"local-only station");
-  auto remote=json;remote.remove("localStation");
-  const auto routes=Toolbar::stationFrame(remote);
-  check(!routes.problem(1).isEmpty() && routes.problem(3).isEmpty(),"routes only, no fallback");
-  local.insert("online",false);
-  auto mixed=remote;mixed.insert("localStation",local);
-  check(Toolbar::stationFrame(mixed).problem(1)=="STN OFFLINE","local disconnect");
-  local.insert("online",true);
-  local.insert("station",3);
-  mixed.insert("localStation",local);
+  const auto routes=Toolbar::stationFrame(QJsonObject{{"routedStations",QJsonArray{flex,secondary}}});
+  check(routes.problem(1)=="STN OFFLINE" && routes.problem(3).isEmpty(),"routes only, no fallback");
+  auto mixed=json;
+  mixed.insert("routedStations",QJsonArray{flex,secondary});
+  check(Toolbar::stationFrame(mixed).problem(1)=="STN OFFLINE","no unassigned local station");
+  mixed.insert("routedStations",QJsonArray{});
+  check(Toolbar::stationFrame(mixed).problem(1)=="NO STN","empty routing is authoritative");
+  auto offlineUdp=udp;
+  offlineUdp.insert("online",false);
+  mixed.insert("routedStations",QJsonArray{offlineUdp,flex});
+  check(Toolbar::stationFrame(mixed).problem(1)=="STN OFFLINE","no local substitution on disconnect");
+  mixed.insert("routedStations",QJsonArray{udp,flex,secondary,flex});
   const auto conflict=Toolbar::stationFrame(mixed);
-  check(conflict.problem(3)=="STN CONFLICT" && Toolbar::stationRadios(conflict,3)[0].isEmpty(),"duplicate id");
-  auto compat=Toolbar::stationFrame(QJsonObject{{"local_station",local},{"routed_stations",remote.value("routedStations")}});
-  check(compat.problem(3)=="STN CONFLICT" && compat.problem(2).isEmpty(),"legacy spellings");
-  std::cout<<"STATION PASS: local 1, routed 3/2, R1 21250 R2 7167, same bands, conflict/offline"<<std::endl;
+  check(conflict.problem(3)=="STN CONFLICT" && Toolbar::stationRadios(conflict,3)[0].isEmpty() &&
+        Toolbar::stationRadios(conflict,1)==a1,"duplicate routed id isolated");
+  const auto compat=Toolbar::stationFrame(QJsonObject{{"local_station",local},{"routed_stations",routedRows}});
+  check(Toolbar::stationRadios(compat,1)==a1 && Toolbar::stationRadios(compat,3)==a3,"legacy spellings");
+  std::cout<<"STATION PASS: UDP 3500/1809, Flex 3764/1852 and 14200, isolated band changes, conflict/offline"<<std::endl;
   // Simulate 0.4.9 storage. Even an intentionally empty STN 3 stays empty.
   file.setValue("routeKeys/v1",file.value(stationKeysPath(1)));
   file.remove(stationKeysPath(1));

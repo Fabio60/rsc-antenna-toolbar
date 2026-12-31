@@ -1,4 +1,4 @@
-RSC Antenna Toolbar 0.4.10-test | macOS e Windows x64 | Toolbar autonoma
+RSC Antenna Toolbar 0.4.11-test | macOS e Windows x64 | Toolbar autonoma
 
 Mac: apri il DMG, copia RSCToolbar in Applicazioni e apri la copia.
 Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
@@ -6,7 +6,7 @@ solo l'eseguibile. Non servono DXLog, Custom Form, Qt SDK o un servizio locale.
 Build di prova senza certificato di distribuzione. Non è una release 1.0.
 
 DUE TOOLBAR IN PARALLELO — STN 1 E STN 3
-Chiudi prima la 0.4.9 per liberare i tasti. Non cancellarne le preferenze.
+Chiudi prima la versione precedente per liberare i tasti. Non cancellarne le preferenze.
 Si possono avviare due processi. Ogni finestra resta sulla STN scelta,
 anche se va offline. Ogni avvio è in DEMO, con Keys e controllo spenti.
 Mac: se la copia in Applicazioni si chiama RSCToolbar.app, esegui le due righe
@@ -19,9 +19,10 @@ Start-Process .\RSCToolbar.exe -ArgumentList '--station 1'
 Start-Process .\RSCToolbar.exe -ArgumentList '--station 3'
 
 In ogni finestra: ⚙ > Connect RSC Server, stesso IP, prima in MONITOR.
-Il selettore STN funziona anche senza parametri. STN 1 è locale se indicata
-in localStation. Le frequenze non identificano la STN: conta il numero.
-Due sorgenti online con lo stesso numero bloccano quel pannello.
+Il selettore STN funziona anche senza parametri. Quando il server fornisce
+routedStations, solo le stazioni di quell'elenco sono utilizzate, anche se
+l'elenco è vuoto. localStation serve solo se manca l'elenco di routing.
+Due stazioni online con lo stesso numero in routedStations generano STN CONFLICT.
 La prima volta solo STN 3 eredita il vecchio profilo comune della 0.4.9;
 le altre STN partono vuote. Le vecchie impostazioni restano intatte.
 Ogni stazione (1..16) salva tasti e geometria separatamente. La banda non
