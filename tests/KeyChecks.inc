@@ -20,6 +20,26 @@
   saveRouteKeys(file,{});
   require(loadRouteKeys(file).isEmpty(),"clear assignments");
 
+  // Reserve one unusual chord briefly on the CI desktop. No keystroke is
+  // generated and this callback has no access to the toolbar or the radio.
+  {
+   NativeRouteKeys native([](RouteSlot){});
+   auto trial=chord;
+#ifdef Q_OS_WIN
+   trial.vk=0x78; // VK_F9
+#else
+   trial.vk=0x65; // kVK_F9
+#endif
+   KeyMap probe;probe.insert(pos,trial);
+   const QString result=native.bind(probe);
+   native.clear();
+   if(result.isEmpty()){
+    require(native.bind(probe).isEmpty(),"register again after release");
+    native.clear();
+    std::cout<<"NATIVE KEYS PASS: register, release, re-register"<<std::endl;
+   }else std::cout<<"NATIVE KEYS NOT TESTED: no registration on this runner"<<std::endl;
+  }
+
   Toolbar k;
   k.show();
   QApplication::processEvents();
@@ -45,6 +65,8 @@
    require(k.currentKeyTarget({r,j,i})==k.demoButtons[r][j].at(i),"four demo rows");
   k.editingKeys=true;require(!k.currentKeyTarget(pos),"editor");k.editingKeys=false;
 
+  k.st->setCurrentIndex(k.st->findData(1));
+  require(k.st->currentData().toInt()==1,"fixture station");
   k.live=true;k.armed=true;
   k.demoRoutes[0]->hide();k.liveRoutes[0]->show();
   auto grid=[&](int lf,int id,bool available){
@@ -53,6 +75,13 @@
                    QJsonObject{{"id",id},{"rxOnly",true},{"available",available}}};
    QJsonObject ctx{{"station",1},{"radio",1},{"lf",lf},{"antennas",rows}};
    require(k.renderRoutes(1,0,lf,ctx,QJsonObject{}),"test grid");
+   // Qt posts Show events for widgets inserted in a visible layout.
+   // Return to the GUI loop just as a real profile response does before
+   // testing the live position, without skipping the visibility guard.
+   QApplication::processEvents();
+   require(k.shown[0].control && k.liveRoutes[0]->isEnabled(),"live authority");
+   require(k.buttons[0][0].size()==1 && k.buttons[0][1].size()==1,"one per role");
+   require(k.buttons[0][1].front()->isVisibleTo(&k),"live grid mapped");
   };
   grid(1800,42,true);
   require(k.currentKeyTarget(pos) && k.currentKeyTarget(pos)->antennaId==42 &&
@@ -62,6 +91,13 @@
   grid(3500,63,true);
   require(k.currentKeyTarget(pos) && k.currentKeyTarget(pos)->antennaId==63,"follow button after rebuild");
   require(!k.currentKeyTarget({0,1,1})&&!k.currentKeyTarget({-1,1,0}),"missing position");
+  // Remove only the network slot before using this test live-style button.
+  auto *rx=k.buttons[0][1].front();
+  QObject::disconnect(rx,nullptr,&k,nullptr);
+  int selected=-1;
+  QObject::connect(rx,&QPushButton::clicked,&k,[&selected,rx](){selected=rx->antennaId;});
+  k.useRouteKey(pos);
+  require(selected==63,"one RX dispatch on second band");
   k.busy=true;require(!k.currentKeyTarget(pos),"HTTP busy");k.busy=false;
   k.pendingRadio=1;require(!k.currentKeyTarget(pos),"pending R2");k.pendingRadio=-1;
   k.armed=false;require(!k.currentKeyTarget(pos),"monitor");k.armed=true;
