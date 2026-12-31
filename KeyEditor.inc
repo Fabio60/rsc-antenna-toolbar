@@ -62,8 +62,8 @@ public:
   setWindowTitle("Antenna hotkeys");
   resize(565,445);
   auto *layout=new QVBoxLayout(this);
-  auto *help=new QLabel("The key follows the button position on every band and station, not the antenna name. "
-                         "Global bindings take the key away from other apps while Keys is on.",this);
+  auto *help=new QLabel("Keys follow the button position on every band of this station only. "
+                         "Use different keys for simultaneous stations. Keys reserves them system-wide.",this);
   help->setWordWrap(true);
   layout->addWidget(help);
   table=new QTreeWidget(this);

@@ -1,9 +1,35 @@
-RSC Antenna Toolbar 0.4.9-test | macOS e Windows x64 | Toolbar autonoma
+RSC Antenna Toolbar 0.4.10-test | macOS e Windows x64 | Toolbar autonoma
 
 Mac: apri il DMG, copia RSCToolbar in Applicazioni e apri la copia.
 Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
 solo l'eseguibile. Non servono DXLog, Custom Form, Qt SDK o un servizio locale.
 Build di prova senza certificato di distribuzione. Non è una release 1.0.
+
+DUE TOOLBAR IN PARALLELO — STN 1 E STN 3
+Chiudi prima la 0.4.9 per liberare i tasti. Non cancellarne le preferenze.
+Si possono avviare due processi. Ogni finestra resta sulla STN scelta,
+anche se va offline. Ogni avvio è in DEMO, con Keys e controllo spenti.
+Mac: se la copia in Applicazioni si chiama RSCToolbar.app, esegui le due righe
+in due schede del Terminale (⌘T per la seconda); tienile aperte:
+"/Applications/RSCToolbar.app/Contents/MacOS/RSCToolbar" --station 1
+"/Applications/RSCToolbar.app/Contents/MacOS/RSCToolbar" --station 3
+
+Windows: dalla cartella estratta, due comandi in PowerShell:
+Start-Process .\RSCToolbar.exe -ArgumentList '--station 1'
+Start-Process .\RSCToolbar.exe -ArgumentList '--station 3'
+
+In ogni finestra: ⚙ > Connect RSC Server, stesso IP, prima in MONITOR.
+Il selettore STN funziona anche senza parametri. STN 1 è locale se indicata
+in localStation. Le frequenze non identificano la STN: conta il numero.
+Due sorgenti online con lo stesso numero bloccano quel pannello.
+La prima volta solo STN 3 eredita il vecchio profilo comune della 0.4.9;
+le altre STN partono vuote. Le vecchie impostazioni restano intatte.
+Ogni stazione (1..16) salva tasti e geometria separatamente. La banda non
+cambia profilo. L'editor mostra la STN nel titolo. Non usare simultaneamente
+la stessa combinazione globale in due finestre. Se la seconda non può
+registrare tutti i suoi tasti, resta con Keys spento e non tocca la prima.
+Esempio R1 RX #2: STN 1 Num 2, STN 3 Num 5, se liberi nel log e nell'SDR.
+Non attivare contemporaneamente controllo da due client della stessa STN.
 
 TASTI GLOBALI / MAC E WINDOWS - R1 TX, R1 RX, R2 TX, R2 RX
 1. Prova prima in DEMO, con una finestra di testo in primo piano e TX inibito.
@@ -17,11 +43,10 @@ TASTI GLOBALI / MAC E WINDOWS - R1 TX, R1 RX, R2 TX, R2 RX
    selezionare le antenne senza cliccare sulla Toolbar. Finché Keys è attivo,
    le combinazioni assegnate sono riservate alla Toolbar. Premi di nuovo Keys
    per liberarle. Clear key e Save eliminano una singola associazione.
-5. Le assegnazioni restano sul computer, anche cambiando banda o STN:
-   R1 / RX / #1 seleziona il primo pulsante RX mostrato, anche SAME TX.
-   Nessun salto automatico se la posizione manca o è bloccata. R2 viene
-   sospesa quando è nascosta. La Toolbar non manda comandi in DEMO.
-   BUSY o SKIP: nessuna azione accodata; controlla la barra prima di riprovare.
+5. Le assegnazioni restano sul computer e seguono la posizione su ogni banda
+   della sola STN scelta. R1 / RX / #1 è il primo tasto RX, anche SAME TX.
+   Posizioni assenti, non disponibili, in TX o scadute non attivano altro.
+   Se compare BUSY o SKIP non c'è alcuna azione accodata.
 6. In LIVE abilita prima Enable LIVE antenna control, poi Keys.
    Avvio, connessione, cambio manuale STN, salvataggio tasti o ritorno in
    MONITOR spengono Keys. Un normale cambio banda non la spegne.

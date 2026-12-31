@@ -2,6 +2,16 @@
 // Bindings are local preferences; permission to operate is never persisted.
  AntennaKeyMap routeKeys;
  QPushButton *keysToggle=nullptr;
+ int keysStation=0;
+ void readStationKeys(){
+  keysStation=st->currentData().toInt();
+  routeKeys=loadRouteKeys(settings,keysStation);
+ }
+ void loadStationKeys(){
+  keysToggle->setChecked(false);
+  nativeKeys.clear();
+  readStationKeys();
+ }
  bool editingKeys=false;
  NativeRouteKeys nativeKeys{[this](RouteSlot p){useRouteKey(p);}};
  std::array<std::array<QList<RouteButton*>,2>,2> demoButtons{};
@@ -27,7 +37,7 @@
   return b;
  }
  void useRouteKey(RouteSlot p){
-  if(!keysToggle->isChecked() || !routeKeys.contains(p))return;
+  if(!keysToggle->isChecked() || keysStation!=st->currentData().toInt() || !routeKeys.contains(p))return;
   // Synchronous click: no simulated input to the foreground program, no
   // second HTTP code path, no deferred retry on another band or after PTT.
   if(auto *b=currentKeyTarget(p)){
@@ -47,6 +57,7 @@
  void syncKeys(){
   nativeKeys.clear();
   if(!keysToggle->isChecked()||closing||editingKeys)return;
+  readStationKeys();
   auto fail=[this](const QString &message){
    keysToggle->setChecked(false);
    QMessageBox::information(this,"Antenna hotkeys",message);
@@ -68,6 +79,8 @@
  }
  void editRouteKeys(RouteSlot first={0,0,0}){
   if(editingKeys||closing)return;
+  readStationKeys();
+  const int sid=keysStation;
   editingKeys=true;
   nativeKeys.clear();
   // Suspend before recording. Rendering continues, but copy captions, not pointers.
@@ -77,7 +90,12 @@
    for(int i=0;i<row.size();++i)names.insert({r,j,i},row.at(i)->text());
   }
   RouteKeyEditor dialog(this,names,routeKeys,first);
+  dialog.setWindowTitle(QString("STN %1 — Antenna hotkeys").arg(sid));
   while(dialog.exec()==QDialog::Accepted&&!closing){
+   if(sid!=st->currentData().toInt() || keysStation!=sid){
+    keysToggle->setChecked(false);
+    break;
+   }
    const auto error=nativeKeys.bind(dialog.draft);
    nativeKeys.clear();
    if(!error.isEmpty()){
@@ -85,7 +103,7 @@
     continue;
    }
    routeKeys=dialog.draft;
-   saveRouteKeys(settings,routeKeys);
+   saveRouteKeys(settings,sid,routeKeys);
    if(settings.status()!=QSettings::NoError)
     QMessageBox::warning(this,"Antenna hotkeys","Could not save the assignments on this computer.");
    keysToggle->setChecked(false);

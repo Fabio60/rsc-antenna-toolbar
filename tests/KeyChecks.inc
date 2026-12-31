@@ -14,11 +14,105 @@
   AntennaKeyMap map;map.insert(pos,chord);map.insert(txpos,single);
   require(duplicateKey(map,pos,chord).isEmpty() && duplicateKey(map,other,chord)==pos.label(),"duplicate");
   QSettings file("roundtrip.ini",QSettings::IniFormat);
-  saveRouteKeys(file,map);
-  const auto copy=loadRouteKeys(file);
+  saveRouteKeys(file,1,map);
+  const auto copy=loadRouteKeys(file,1);
   require(copy.size()==2 && copy.value(pos).sameKey(chord) && copy.value(txpos).sameKey(single),"key settings");
-  saveRouteKeys(file,{});
-  require(loadRouteKeys(file).isEmpty(),"clear assignments");
+  // Recreate the interesting parts of the reported /api/stations response.
+  // Local and routed R1/R2 deliberately share bands and frequencies.
+  const QByteArray raw=R"FIXTURE({
+    "localStation":{"station":1,"identity":"STN1","online":true,"radios":[
+      {"id":1,"valid":true,"rxKHz":21250,"txKHz":21250,"rxAntenna":"15m USA"},
+      {"id":2,"valid":true,"rxKHz":7167,"txKHz":7167,"rxAntenna":"40m Yagi 3el"}]},
+    "routedStations":[{"station":3,"online":true,"radios":[
+      {"id":1,"valid":true,"rxKHz":21250,"tx":false,"rxAntenna":"15m SA"},
+      {"id":2,"valid":true,"rxKHz":7167,"tx":false,"rxAntenna":"40m Dipolo"}]},
+     {"station":2,"online":true,"radios":[{"id":1,"valid":true,"rxKHz":14199},
+                                         {"id":2,"valid":false,"rxKHz":0}]}]
+  })FIXTURE";
+  const auto json=QJsonDocument::fromJson(raw).object();
+  const auto frame=Toolbar::stationFrame(json);
+  const auto a1=Toolbar::stationRadios(frame,1),a3=Toolbar::stationRadios(frame,3);
+  auto check=[](bool pass,const char *label){if(!pass)throw std::runtime_error(label);};
+  check(frame.online.size()==3 && frame.problem(1).isEmpty(),"local + two routed stations");
+  check(Toolbar::rxKHz(a1[0])==21250 && Toolbar::rxKHz(a1[1])==7167,"local frequencies");
+  check(Toolbar::radioBand(a1[0])==21000 && Toolbar::radioBand(a1[1])==7000,"local band keys");
+  check(a1[0].value("rxAntenna").toString()=="15m USA" && a1[1].value("rxAntenna").toString()=="40m Yagi 3el" &&
+        a3[0].value("rxAntenna").toString()=="15m SA" && a3[1].value("rxAntenna").toString()=="40m Dipolo","same frequency, separate antennas");
+  check(Toolbar::radioBand(Toolbar::stationRadios(frame,2)[1])==0,"R2 unavailable");
+  auto local=json.value("localStation").toObject();
+  const auto localOnly=Toolbar::stationFrame(QJsonObject{{"localStation",local}});
+  check(localOnly.online.size()==1 && localOnly.problem(1).isEmpty(),"local-only station");
+  auto remote=json;remote.remove("localStation");
+  const auto routes=Toolbar::stationFrame(remote);
+  check(!routes.problem(1).isEmpty() && routes.problem(3).isEmpty(),"routes only, no fallback");
+  local.insert("online",false);
+  auto mixed=remote;mixed.insert("localStation",local);
+  check(Toolbar::stationFrame(mixed).problem(1)=="STN OFFLINE","local disconnect");
+  local.insert("online",true);
+  local.insert("station",3);
+  mixed.insert("localStation",local);
+  const auto conflict=Toolbar::stationFrame(mixed);
+  check(conflict.problem(3)=="STN CONFLICT" && Toolbar::stationRadios(conflict,3)[0].isEmpty(),"duplicate id");
+  auto compat=Toolbar::stationFrame(QJsonObject{{"local_station",local},{"routed_stations",remote.value("routedStations")}});
+  check(compat.problem(3)=="STN CONFLICT" && compat.problem(2).isEmpty(),"legacy spellings");
+  std::cout<<"STATION PASS: local 1, routed 3/2, R1 21250 R2 7167, same bands, conflict/offline"<<std::endl;
+  // Simulate 0.4.9 storage. Even an intentionally empty STN 3 stays empty.
+  file.setValue("routeKeys/v1",file.value(stationKeysPath(1)));
+  file.remove(stationKeysPath(1));
+  file.sync();
+  check(loadRouteKeys(file,1).isEmpty() && loadRouteKeys(file,2).isEmpty() &&
+        loadRouteKeys(file,3).value(pos).sameKey(chord),"legacy profile reserved for STN3");
+  saveRouteKeys(file,3,{});
+  check(loadRouteKeys(file,3).isEmpty() && file.contains("routeKeys/v1"),"do not resurrect a cleared map");
+  // Two real Toolbar widgets with distinct QSettings objects on one test file.
+  Toolbar firstStation(1), thirdStation(3);
+  AntennaKeyMap one,three;
+  one.insert(pos,single);three.insert(pos,chord);
+  saveRouteKeys(firstStation.settings,1,one);
+  saveRouteKeys(thirdStation.settings,3,three);
+  firstStation.loadStationKeys();thirdStation.loadStationKeys();
+  check(firstStation.routeKeys.value(pos).sameKey(single) &&
+        thirdStation.routeKeys.value(pos).sameKey(chord),"same slot, independent keys");
+  // Keep the OS out of this phase: deliver a position to each DEMO callback.
+  firstStation.show();thirdStation.show();
+  QApplication::processEvents();
+  int localHits=0,remoteHits=0;
+  auto *localButton=firstStation.demoButtons[0][1].front();
+  auto *remoteButton=thirdStation.demoButtons[0][1].front();
+  QObject::connect(localButton,&QPushButton::clicked,&firstStation,[&localHits](){++localHits;});
+  QObject::connect(remoteButton,&QPushButton::clicked,&thirdStation,[&remoteHits](){++remoteHits;});
+  {
+   QSignalBlocker firstKeys(firstStation.keysToggle);
+   QSignalBlocker thirdKeys(thirdStation.keysToggle);
+   firstStation.keysToggle->setChecked(true);thirdStation.keysToggle->setChecked(true);
+   firstStation.useRouteKey(pos);
+   check(localHits==1&&remoteHits==0,"STN 1 alone receives its shortcut");
+   thirdStation.useRouteKey(pos);
+   check(localHits==1&&remoteHits==1,"STN 3 alone receives its shortcut");
+   firstStation.keysToggle->setChecked(false);thirdStation.keysToggle->setChecked(false);
+  }
+  firstStation.hide();thirdStation.hide();
+  firstStation.updateStationChoices(routes);
+  check(firstStation.keysStation==1 && firstStation.st->currentData().toInt()==1,"station not redirected");
+  firstStation.updateStationChoices(frame);
+  check(firstStation.st->currentData().toInt()==1 && thirdStation.st->currentData().toInt()==3,"two station windows");
+  {
+   QSignalBlocker noGlobalKeys(firstStation.keysToggle);
+   firstStation.keysToggle->setChecked(true);
+   firstStation.st->setCurrentIndex(firstStation.st->findData(3));
+   check(!firstStation.keysToggle->isChecked() && firstStation.keysStation==3 &&
+         firstStation.routeKeys.value(pos).sameKey(chord),"switch releases Keys and reloads profile");
+  }
+  saveRouteKeys(thirdStation.settings,3,{});
+  firstStation.st->setCurrentIndex(firstStation.st->findData(1));
+  check(firstStation.routeKeys.value(pos).sameKey(single),"other process cleared only STN 3");
+  firstStation.st->setCurrentIndex(firstStation.st->findData(3));
+  check(firstStation.routeKeys.isEmpty(),"sync after other process clear");
+  firstStation.st->setCurrentIndex(firstStation.st->findData(2));
+  check(firstStation.routeKeys.isEmpty() && !firstStation.keysToggle->isChecked(),"blank STN 2");
+  std::cout<<"PROFILES PASS: two toolbars, same RX slot, separate profiles, migration, clear, switch disarms"<<std::endl;
+  saveRouteKeys(file,1,{});
+  require(loadRouteKeys(file,1).isEmpty(),"clear assignments");
 
   // Reserve one unusual chord briefly on the CI desktop. No keystroke is
   // generated and this callback has no access to the toolbar or the radio.
@@ -32,6 +126,12 @@
 #endif
    AntennaKeyMap probe;probe.insert(pos,trial);
    const QString result=native.bind(probe);
+   if(result.isEmpty()){
+    NativeRouteKeys second([](RouteSlot){});
+    check(!second.bind(probe).isEmpty(),"same global key must not reach two toolbars");
+    second.clear();
+    std::cout<<"LEASE PASS: second registration refused"<<std::endl;
+   }
    native.clear();
    if(result.isEmpty()){
     require(native.bind(probe).isEmpty(),"register again after release");

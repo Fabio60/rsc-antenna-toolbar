@@ -66,18 +66,28 @@ inline QString duplicateKey(const AntennaKeyMap &map,const RouteSlot &position,c
   if(it.key()!=position && it.value().sameKey(key))return it.key().label();
  return {};
 }
-inline void saveRouteKeys(QSettings &s,const AntennaKeyMap &map){
+// Keep v1 read-only: only STN 3 (the verified 0.4.9 setup) inherits it.
+// Saving an empty array in v2 is intentional: clearing a profile is durable.
+inline QString stationKeysPath(int sid){
+ return QStringLiteral("routeKeys/v2/STN%1").arg(sid);
+}
+inline void saveRouteKeys(QSettings &s,int sid,const AntennaKeyMap &map){
+ if(sid<1||sid>16)return;
  QJsonArray rows;
  for(auto i=map.cbegin();i!=map.cend();++i){
   auto p=i.key();auto k=i.value();
   rows.append(QJsonArray{p.radio,p.row,p.column,k.vk,k.modifiers,k.display});
  }
- s.setValue("routeKeys/v1",QJsonDocument(rows).toJson(QJsonDocument::Compact));
+ s.setValue(stationKeysPath(sid),QJsonDocument(rows).toJson(QJsonDocument::Compact));
  s.sync();
 }
-inline AntennaKeyMap loadRouteKeys(QSettings &s){
+inline AntennaKeyMap loadRouteKeys(QSettings &s,int sid){
  AntennaKeyMap result;
- for(auto v:QJsonDocument::fromJson(s.value("routeKeys/v1").toByteArray()).array()){
+ if(sid<1||sid>16)return result;
+ s.sync(); // the other station may have been edited in another process
+ auto path=stationKeysPath(sid);
+ if(sid==3 && !s.contains(path))path=QStringLiteral("routeKeys/v1");
+ for(auto v:QJsonDocument::fromJson(s.value(path).toByteArray()).array()){
   auto a=v.toArray();
   if(a.size()!=6)continue;
   RouteSlot p{a.at(0).toInt(-1),a.at(1).toInt(-1),a.at(2).toInt(-1)};

@@ -1,7 +1,7 @@
-name: Toolbar 0.4.9-test - macOS DMG
+name: Toolbar 0.4.10-test - macOS DMG
 on:
   push:
-    branches: ['test/toolbar-0.4.9-global-keys']
+    branches: ['test/toolbar-0.4.10-station-keys']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,12 +40,12 @@ jobs:
           file dist/RSCToolbar.app/Contents/MacOS/RSCToolbar
           dist/RSCToolbar.app/Contents/MacOS/RSCToolbar --offline-check
           ln -s /Applications dist/Applications
-          hdiutil create -volname "RSC Toolbar 0.4.9-test" -srcfolder dist -format UDZO -ov build/RSCToolbar.dmg
+          hdiutil create -volname "RSC Toolbar 0.4.10-test" -srcfolder dist -format UDZO -ov build/RSCToolbar.dmg
           hdiutil verify build/RSCToolbar.dmg
           shasum -a 256 build/RSCToolbar.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: RSC-Antenna-Toolbar-0.4.9-test-macOS
+          name: RSC-Antenna-Toolbar-0.4.10-test-macOS
           path: build/RSCToolbar.dmg
           if-no-files-found: error
       - uses: actions/upload-artifact@v4

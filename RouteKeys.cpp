@@ -1,4 +1,5 @@
 #include "RouteKeys.h"
+#include <vector>
 #ifdef Q_OS_WIN
 #include <windows.h>
 #elif defined(Q_OS_MAC)
@@ -12,6 +13,19 @@ struct NativeRouteKeys::Impl
 {
  std::function<void(RouteSlot)> press;
  QHash<int,RouteSlot> routes;
+ // Each active shortcut has a per-user lease. Do not rely on every OS
+ // rejecting duplicate registrations by two processes in the same way.
+ std::vector<std::unique_ptr<QLockFile>> leases;
+ bool reserve(const RouteChord &key){
+  const auto dir=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+  if(dir.isEmpty()||!QDir().mkpath(dir))return false;
+  const auto file=QStringLiteral("/antenna-key-%1-%2.lock").arg(key.vk).arg(key.modifiers);
+  auto lease=std::make_unique<QLockFile>(dir+file);
+  lease->setStaleLockTime(0); // A contest can run much longer than 30 s.
+  if(!lease->tryLock(0))return false;
+  leases.push_back(std::move(lease));
+  return true;
+ }
  // Don't reuse an id on reconfiguration: queued events must not select a
  // different position after editing a key or changing stations.
  int serial=0x200;
@@ -67,6 +81,7 @@ struct NativeRouteKeys::Impl
   held.clear();
 #endif
   routes.clear();
+  leases.clear();
  }
  ~Impl(){
   clear();
@@ -106,9 +121,9 @@ QString NativeRouteKeys::bind(const AntennaKeyMap &map,bool includeSecond){
   const auto pos=it.key();const auto &key=it.value();
   if(!includeSecond && pos.radio==1)continue;
   const int id=++d->serial;
-  if(!pos.valid()||!key.valid()||id>0xbfff||!d->add(id,key)){
+  if(!pos.valid()||!key.valid()||id>0xbfff||!d->reserve(key)||!d->add(id,key)){
    clear();
-   return QString("%1 · %2\nAlready in use, reserved or unsupported. Choose another key.")
+   return QString("%1 · %2\nBusy or reserved. Use a different key in each active Toolbar.")
           .arg(pos.label(),key.display);
   }
   d->routes.insert(id,pos);

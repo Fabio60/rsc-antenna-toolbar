@@ -173,7 +173,7 @@ class Toolbar : public QWidget {
  std::array<QLabel*,2> freq{},states{};
  std::array<QPushButton*,2> locks{},slices{};
  std::array<QAction*,2> tests{};
- QUrl base; bool live=false,busy=false,armed=false; bool chosenByUser=false;
+ QUrl base; bool live=false,busy=false,armed=false;
  static int num(QJsonValue v){return v.toVariant().toInt();}
  static bool flag(QJsonValue v){return v.isBool()?v.toBool():QStringList{"1","true","yes"}.contains(v.toVariant().toString().toLower());}
  static QString str(QJsonObject o,QStringList keys){for(auto k:keys){auto v=o.value(k).toVariant().toString();if(!v.isEmpty())return v;}return {};}
@@ -325,6 +325,59 @@ class Toolbar : public QWidget {
   }
   link->setText("● LIVE / "+status);
  }
+ // The controller lists its own station separately. Resolve by id, never
+ // by array order or the first available radio. Inputs never authorize TX.
+ struct StationFrame {
+  QSet<int> assigned;
+  QMap<int,QJsonObject> online;
+  QSet<int> duplicates;
+  QString problem(int sid)const{
+   if(duplicates.contains(sid))return "STN CONFLICT";
+   if(!online.contains(sid))return assigned.isEmpty()?"NO STN":"STN OFFLINE";
+   return {};
+  }
+ };
+ static StationFrame stationFrame(const QJsonObject &data){
+  StationFrame frame;
+  auto arr=data.value("routedStations").toArray();
+  if(arr.isEmpty())arr=data.value("routed_stations").toArray();
+  auto local=data.value("localStation").toObject();
+  if(local.isEmpty())local=data.value("local_station").toObject();
+  if(!local.isEmpty())arr.append(local);
+  for(const auto v:arr){
+   auto o=v.toObject();
+   int id=ident(str(o,{"station","id","stationLabel","label","name"}));
+   if(id<1||id>16)continue;
+   frame.assigned.insert(id);
+   if(!(o.contains("online")?flag(o.value("online")):flag(o.value("connected"))||flag(o.value("available"))))continue;
+   if(frame.online.contains(id))frame.duplicates.insert(id);
+   frame.online.insert(id,o);
+  }
+  return frame;
+ }
+ static std::array<QJsonObject,2> stationRadios(const StationFrame &frame,int sid){
+  std::array<QJsonObject,2> result{};
+  if(!frame.problem(sid).isEmpty())return result;
+  const auto selected=frame.online.value(sid);
+  auto rows=selected.value("radios").toArray();
+  if(rows.isEmpty())rows=selected.value("radio").toArray();
+  std::array<int,2> seen{};
+  for(const auto v:rows){
+   auto o=v.toObject();
+   int n=ident(str(o,{"id","radio","radioNr","radioName","name"}));
+   if(n==1||n==2){
+    if(++seen[n-1]==1)result[n-1]=o;
+    else result[n-1]=QJsonObject();
+   }
+  }
+  return result;
+ }
+ void updateStationChoices(const StationFrame &frame){
+  QSignalBlocker block(st);
+  for(int id=1;id<=16;++id)
+   if(frame.assigned.contains(id)&&st->findData(id)<0)st->addItem(QString("STN %1").arg(id),id);
+  // Never switch a window to another station on a transient disconnect.
+ }
  void poll(){
   if(!live||busy||closing)return;
   pollTimer.stop();
@@ -335,50 +388,17 @@ class Toolbar : public QWidget {
    if(ticket!=generation){busy=false;poll();return;}
    if(!ok){lostStation("OFFLINE");finishPoll(2000);return;}
    link->setToolTip(QString("GET stations: %1 ms").arg(clockLive.elapsed()-cycleStart));
-   auto arr=data.value("routedStations").toArray();
-   if(arr.isEmpty())arr=data.value("routed_stations").toArray();
-   const int old=st->currentData().toInt();
-   QMap<int,QJsonObject> online;
-   QSet<int> assigned,duplicates;
-   for(const auto v:arr){
-    auto o=v.toObject();
-    int id=ident(str(o,{"station","id","stationLabel","label","name"}));
-    if(id<1||id>16)continue;
-    assigned.insert(id);
-    if(!(o.contains("online")?flag(o.value("online")):flag(o.value("connected"))||flag(o.value("available"))))continue;
-    if(online.contains(id))duplicates.insert(id);
-    online.insert(id,o);
-   }
-   if(old>0)assigned.insert(old);
-   {
-    QSignalBlocker block(st);
-    for(int id=1;id<=16;++id)
-     if(assigned.contains(id)&&st->findData(id)<0)st->addItem(QString("STN %1").arg(id),id);
-    // Keep an explicit selection even if this station temporarily drops out.
-    if(!chosenByUser&&!online.isEmpty()){
-     if(!online.contains(old)&&!armed)st->setCurrentIndex(st->findData(online.firstKey()));
-     chosenByUser=true;
-    }
-   }
+   const auto frame=stationFrame(data);
+   updateStationChoices(frame);
    const int sid=st->currentData().toInt();
-   if(!online.contains(sid)||duplicates.contains(sid)){
+   const auto issue=frame.problem(sid);
+   if(!issue.isEmpty()){
     finishPoll(1000);
-    lostStation(duplicates.contains(sid)?"STN CONFLICT":arr.isEmpty()?"NO STN":"STN OFFLINE");
+    lostStation(issue);
     return;
    }
-   auto selected=online.value(sid);
-   auto rows=selected.value("radios").toArray();
-   if(rows.isEmpty())rows=selected.value("radio").toArray();
-   auto previousRadios=radiosNow; radiosNow={};
-   std::array<int,2> seen{};
-   for(const auto v:rows){
-    auto o=v.toObject();
-    int n=ident(str(o,{"id","radio","radioNr","radioName","name"}));
-    if(n==1||n==2){
-     if(++seen[n-1]==1)radiosNow[n-1]=o;
-     else radiosNow[n-1]=QJsonObject();
-    }
-   }
+   const auto previousRadios=radiosNow;
+   radiosNow=stationRadios(frame,sid);
    link->setText(armed?"● LIVE / CONTROL":"● LIVE / MONITOR");
    for(int r=0;r<2;++r){
     const auto &radio=radiosNow[r];
@@ -611,17 +631,24 @@ class Toolbar : public QWidget {
   liveRoutes[r]->setEnabled(valid&&!tx);
   return true;
  }
+#ifdef RSC_OFFLINE_PANE_TEST
+ QSettings settings{"fixture-profiles.ini",QSettings::IniFormat};
+#else
  QSettings settings{"RSC","AntennaToolbar"};
+#endif
 #include "ToolbarKeys.inc"
 public:
- Toolbar(){
+ explicit Toolbar(int initialStation=1){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.9-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.10-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.9-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
- auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.10-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station;
+ if(initialStation>3&&initialStation<=16)st->addItem(QString("STN %1").arg(initialStation),initialStation);
+ if(initialStation>=1&&initialStation<=16)st->setCurrentIndex(st->findData(initialStation));
+ top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
- routeKeys=loadRouteKeys(settings);
+ loadStationKeys();
  keysToggle=new QPushButton("Keys");keysToggle->setCheckable(true);
  keysToggle->setAccessibleName("Enable or suspend global antenna hotkeys");
  top->addWidget(keysToggle);
@@ -714,8 +741,7 @@ public:
  pollTimer.setTimerType(Qt::PreciseTimer);
  connect(&pollTimer,&QTimer::timeout,this,[this](){poll();});
  connect(st,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this,control](int){
-  chosenByUser=true;
-  keysToggle->setChecked(false);
+  loadStationKeys();
   if(!live){
    link->setText("● DEMO / Connect RSC Server");
    return;
@@ -736,7 +762,7 @@ public:
  connect(dock,&QPushButton::toggled,handle,&QWidget::setDisabled);
  handle->installEventFilter(this);
  widthGrip=handle;
- resize(1050,100);restoreGeometry(settings.value("geometryV03").toByteArray());
+ resize(1050,100);restoreGeometry(settings.value(QString("geometryByStation/v1/stn%1").arg(st->currentData().toInt()),settings.value("geometryV03")).toByteArray());
  }
  QLabel *widthGrip=nullptr;
  int dragStart=0,dragWidth=0;
@@ -761,7 +787,7 @@ public:
    return QWidget::eventFilter(obj,event);
   }
   if(!docking && event->type()==QEvent::MouseButtonPress){auto *e=static_cast<QMouseEvent*>(event);if(e->button()==Qt::LeftButton && windowHandle()){windowHandle()->startSystemMove();return true;}}return QWidget::eventFilter(obj,event);}
- void closeEvent(QCloseEvent *e) override{closing=true;nativeKeys.clear();settings.setValue("geometryV03",saveGeometry());QWidget::closeEvent(e);QApplication::quit();}
+ void closeEvent(QCloseEvent *e) override{closing=true;nativeKeys.clear();settings.setValue(QString("geometryByStation/v1/stn%1").arg(st->currentData().toInt()),saveGeometry());QWidget::closeEvent(e);QApplication::quit();}
 };
 #ifdef RSC_OFFLINE_PANE_TEST
 #include "tests/QtPanel.inc"
@@ -769,7 +795,17 @@ public:
 int main(int argc,char **argv){
  QApplication app(argc,argv);
  app.setQuitOnLastWindowClosed(false);
- Toolbar w;
+ const auto args=app.arguments();
+ int initial=1;
+ if(args.contains("--station")){
+  const int at=args.indexOf("--station");
+  bool ok=false;
+  initial=args.value(at+1).toInt(&ok);
+  if(!ok||initial<1||initial>16||args.count("--station")!=1){
+   qWarning()<<"Use --station 1..16";return 2;
+  }
+ }
+ Toolbar w(initial);
  w.show();
  if(app.arguments().contains("--offline-check")){
   app.processEvents();

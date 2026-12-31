@@ -60,6 +60,7 @@ int checkPanels(){
 }
 int main(int argc,char **argv){
  QApplication app(argc,argv);
+ QStandardPaths::setTestModeEnabled(true);
  QTemporaryDir tmp;
  if(!tmp.isValid())return 2;
  QDir::setCurrent(tmp.path());
