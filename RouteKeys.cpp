@@ -100,7 +100,7 @@ struct NativeRouteKeys::Impl
 NativeRouteKeys::NativeRouteKeys(std::function<void(RouteSlot)> f):d(std::make_unique<Impl>(std::move(f))){}
 NativeRouteKeys::~NativeRouteKeys()=default;
 void NativeRouteKeys::clear(){d->clear();}
-QString NativeRouteKeys::bind(const KeyMap &map,bool includeSecond){
+QString NativeRouteKeys::bind(const AntennaKeyMap &map,bool includeSecond){
  clear();
  for(auto it=map.cbegin();it!=map.cend();++it){
   const auto pos=it.key();const auto &key=it.value();

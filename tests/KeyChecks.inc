@@ -11,7 +11,7 @@
   QKeyEvent num(QEvent::KeyPress,Qt::Key_1,Qt::KeypadModifier,0,0x53,0);
   auto single=RouteChord::capture(num);
   require(single.valid(),"keypad capture");
-  KeyMap map;map.insert(pos,chord);map.insert(txpos,single);
+  AntennaKeyMap map;map.insert(pos,chord);map.insert(txpos,single);
   require(duplicateKey(map,pos,chord).isEmpty() && duplicateKey(map,other,chord)==pos.label(),"duplicate");
   QSettings file("roundtrip.ini",QSettings::IniFormat);
   saveRouteKeys(file,map);
@@ -30,7 +30,7 @@
 #else
    trial.vk=0x65; // kVK_F9
 #endif
-   KeyMap probe;probe.insert(pos,trial);
+   AntennaKeyMap probe;probe.insert(pos,trial);
    const QString result=native.bind(probe);
    native.clear();
    if(result.isEmpty()){

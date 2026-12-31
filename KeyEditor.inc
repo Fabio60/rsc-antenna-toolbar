@@ -56,9 +56,9 @@ class RouteKeyEditor final : public QDialog {
   refresh();
  }
 public:
- KeyMap draft;
+ AntennaKeyMap draft;
  RouteKeyEditor(QWidget *parent,const QMap<RouteSlot,QString> &names,
-                const KeyMap &keys,RouteSlot initial):QDialog(parent),draft(keys){
+                const AntennaKeyMap &keys,RouteSlot initial):QDialog(parent),draft(keys){
   setWindowTitle("Antenna hotkeys");
   resize(565,445);
   auto *layout=new QVBoxLayout(this);

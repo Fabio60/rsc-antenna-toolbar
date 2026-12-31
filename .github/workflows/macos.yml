@@ -13,11 +13,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: brew install qt
+      - name: Qt Widgets and deployment tools
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install qtbase
+          root="$(brew --prefix qtbase)"
+          if [ ! -x "$root/bin/macdeployqt" ]; then
+            brew install qt
+            root="$(brew --prefix qt)"
+          fi
+          test -x "$root/bin/macdeployqt"
+          echo "QT_PREFIX=$root" >> "$GITHUB_ENV"
       - name: Build and verify shortcuts and both panels offline
         run: |
           uname -m
-          cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build -DCMAKE_PREFIX_PATH="$QT_PREFIX" -DCMAKE_BUILD_TYPE=Release
           cmake --build build --parallel 3 --target RSCToolbar RSCPanelCheck
           QT_QPA_PLATFORM=offscreen ./build/RSCPanelCheck
       - name: Package and verify disk image
@@ -25,7 +35,7 @@ jobs:
           mkdir -p dist
           cp -R build/RSCToolbar.app dist/
           cp USO.txt dist/
-          "$(brew --prefix qt)/bin/macdeployqt" dist/RSCToolbar.app -codesign=-
+          "$QT_PREFIX/bin/macdeployqt" dist/RSCToolbar.app -codesign=-
           codesign --verify --deep --strict dist/RSCToolbar.app
           file dist/RSCToolbar.app/Contents/MacOS/RSCToolbar
           dist/RSCToolbar.app/Contents/MacOS/RSCToolbar --offline-check

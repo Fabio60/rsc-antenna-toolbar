@@ -1,6 +1,6 @@
 // Included inside Toolbar. No binding retains a RouteButton* or an antenna id.
 // Bindings are local preferences; permission to operate is never persisted.
- KeyMap routeKeys;
+ AntennaKeyMap routeKeys;
  QPushButton *keysToggle=nullptr;
  bool editingKeys=false;
  NativeRouteKeys nativeKeys{[this](RouteSlot p){useRouteKey(p);}};

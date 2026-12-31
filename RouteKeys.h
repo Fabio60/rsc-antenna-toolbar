@@ -59,14 +59,14 @@ struct RouteChord {
   return {int(native),mods,label};
  }
 };
-using KeyMap=QMap<RouteSlot,RouteChord>;
+using AntennaKeyMap=QMap<RouteSlot,RouteChord>;
 
-inline QString duplicateKey(const KeyMap &map,const RouteSlot &position,const RouteChord &key){
+inline QString duplicateKey(const AntennaKeyMap &map,const RouteSlot &position,const RouteChord &key){
  for(auto it=map.cbegin();it!=map.cend();++it)
   if(it.key()!=position && it.value().sameKey(key))return it.key().label();
  return {};
 }
-inline void saveRouteKeys(QSettings &s,const KeyMap &map){
+inline void saveRouteKeys(QSettings &s,const AntennaKeyMap &map){
  QJsonArray rows;
  for(auto i=map.cbegin();i!=map.cend();++i){
   auto p=i.key();auto k=i.value();
@@ -75,8 +75,8 @@ inline void saveRouteKeys(QSettings &s,const KeyMap &map){
  s.setValue("routeKeys/v1",QJsonDocument(rows).toJson(QJsonDocument::Compact));
  s.sync();
 }
-inline KeyMap loadRouteKeys(QSettings &s){
- KeyMap result;
+inline AntennaKeyMap loadRouteKeys(QSettings &s){
+ AntennaKeyMap result;
  for(auto v:QJsonDocument::fromJson(s.value("routeKeys/v1").toByteArray()).array()){
   auto a=v.toArray();
   if(a.size()!=6)continue;
@@ -96,5 +96,5 @@ public:
  explicit NativeRouteKeys(std::function<void(RouteSlot)> press);
  ~NativeRouteKeys();
  void clear();
- QString bind(const KeyMap &bindings,bool includeSecond=true);
+ QString bind(const AntennaKeyMap &bindings,bool includeSecond=true);
 };
