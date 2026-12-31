@@ -40,12 +40,12 @@ int checkPanels(){
    for(int i=0;i<8;i++){
     const int rev=121+i;
     render(false,true,false,rev);
-    if(txButton->isEnabled()||rxButton->isEnabled() ||
-       !txButton->toolTip().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("occupied");
+    if(!txButton->toolTip().isEmpty()||!rxButton->toolTip().isEmpty()||txButton->isEnabled()||rxButton->isEnabled() ||
+       !txButton->accessibleDescription().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("occupied");
     render(true,true,false,rev);
     if(w.buttons[r][0].front()!=txButton || w.buttons[r][1].front()!=rxButton ||
        !txButton->isEnabled()||!rxButton->isEnabled() ||
-       txButton->toolTip().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("release");
+       txButton->accessibleDescription().contains(QString("S%1/R1").arg(remote)))throw std::runtime_error("release");
     ++cycles;
    }
    render(true,false,false,142);
@@ -54,6 +54,7 @@ int checkPanels(){
    if(txButton->isEnabled()||rxButton->isEnabled())throw std::runtime_error("PTT");
   }
  }
+ #include "KeyChecks.inc"
  std::cout<<"QT PANEL PASS "<<cycles<<" 160/80 RX+TX, STN 1 <-> STN 3, monitor and TX lock."<<std::endl;
  return 0;
 }

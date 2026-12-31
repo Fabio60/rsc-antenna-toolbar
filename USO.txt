@@ -1,8 +1,31 @@
-RSC Antenna Toolbar 0.4.8 | Windows x64 | Toolbar autonoma
+RSC Antenna Toolbar 0.4.9-test | macOS e Windows x64 | Toolbar autonoma
 
+Mac: apri il DMG, copia RSCToolbar in Applicazioni e apri la copia.
 Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
 solo l'eseguibile. Non servono DXLog, Custom Form, Qt SDK o un servizio locale.
-Build di prova non firmata.
+Build di prova senza certificato di distribuzione. Non è una release 1.0.
+
+TASTI GLOBALI / MAC E WINDOWS - R1 TX, R1 RX, R2 TX, R2 RX
+1. Prova prima in DEMO, con una finestra di testo in primo piano e TX inibito.
+2. Clic destro su un pulsante abilitato oppure ⚙ > Antenna hotkeys…
+3. Doppio clic sulla riga (oppure Set key…), premi il tasto e poi Save.
+   Un esempio: Num 1 per R1 / RX / #1, Num 2 per R1 / RX / #2.
+   Sono ammessi i tasti funzione, il tastierino numerico e le combinazioni
+   con Ctrl o Alt (anche Cmd sul Mac). Le lettere e le cifre della tastiera
+   principale, da sole, rimangono libere. Evita macro, PTT e tasti del log.
+4. Attiva Keys (verde). Ora puoi scrivere in un’altra applicazione e
+   selezionare le antenne senza cliccare sulla Toolbar. Finché Keys è attivo,
+   le combinazioni assegnate sono riservate alla Toolbar. Premi di nuovo Keys
+   per liberarle. Clear key e Save eliminano una singola associazione.
+5. Le assegnazioni restano sul computer, anche cambiando banda o STN:
+   R1 / RX / #1 seleziona il primo pulsante RX mostrato, anche SAME TX.
+   Nessun salto automatico se la posizione manca o è bloccata. R2 viene
+   sospesa quando è nascosta. La Toolbar non manda comandi in DEMO.
+   BUSY o SKIP: nessuna azione accodata; controlla la barra prima di riprovare.
+6. In LIVE abilita prima Enable LIVE antenna control, poi Keys.
+   Avvio, connessione, cambio manuale STN, salvataggio tasti o ritorno in
+   MONITOR spengono Keys. Un normale cambio banda non la spegne.
+   Verifica in ricezione col tuo profilo prima dell’uso in contest.
 
 Si avvia in DEMO / OFFLINE. Scegli la tua STN, poi ⚙ > Connect RSC Server
 e inserisci l'IP dello stesso RSC. Inizia in MONITOR: verifica la stazione,

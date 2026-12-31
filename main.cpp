@@ -2,6 +2,8 @@
 #include <array>
 #include <functional>
 #include <QtNetwork>
+#include "RouteKeys.h"
+#include "KeyEditor.inc"
 #ifdef Q_OS_MAC
 #include <ApplicationServices/ApplicationServices.h>
 #endif
@@ -288,6 +290,7 @@ class Toolbar : public QWidget {
  }
  void clearGrid(int r){
   endWait(r);
+  confirmedAt[r]=-1;
   buttons[r]={};
   for(int col=1;col<grids[r]->columnCount();++col)grids[r]->setColumnStretch(col,0);
   shown[r]=View{};
@@ -501,6 +504,7 @@ class Toolbar : public QWidget {
   endWait(r);
   refreshLook(r,false);
   if(shown[r]==next){
+   confirmedAt[r]=clockLive.elapsed();
    liveRoutes[r]->setEnabled(valid&&!tx);
    return true;
   }
@@ -529,6 +533,7 @@ class Toolbar : public QWidget {
    for(int col=1;col<=columns;++col)g->setColumnStretch(col,1);
   }
   shown[r]=next;
+  confirmedAt[r]=clockLive.elapsed();
   for(int j=0;j<2;j++){
    if(!reuse){
     auto *label=new QLabel(j?"RX":"TX");
@@ -543,6 +548,7 @@ class Toolbar : public QWidget {
     auto *b=reuse?buttons[r][j][col-1]:new RouteButton(name);
     if(!reuse){
      b->setCheckable(true);
+     hookPosition(b,{r,j,col-1});
      buttons[r][j].append(b);
      g->addWidget(b,j,col);
     }else if(b->text()!=name){
@@ -557,12 +563,12 @@ class Toolbar : public QWidget {
     const int owner=num(o.value("ownerStation")), ownerRadio=num(o.value("ownerRadio"));
     if(!flag(o.value("available")) && owner>0 && ownerRadio>0)
      reason+=QString(" S%1/R%2").arg(owner).arg(ownerRadio);
+    b->setAccessibleDescription(reason);
     const QString detail=QString("%1 | S%2/R%3 | LF %4 | %5 | ID %6 | available=%7 | selected=%8 | RX=%9 TX=%10 | revision=%11 | reason=%12")
       .arg(name).arg(sid).arg(r+1).arg(lf).arg(j?"RX":"TX").arg(id)
       .arg(flag(o.value("available"))?"true":"false").arg(selected?"true":"false")
       .arg(rx).arg(txid).arg(profile.value("slotRevision").toVariant().toString()).arg(reason);
     const QString raw=QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
-    b->setToolTip((detail+"\n"+raw).toHtmlEscaped().prepend("<pre>").append("</pre>"));
     if(!flag(o.value("available")) && (j==0 || flag(o.value("rxOnly")) || flag(o.value("RXOnly")))){
      QFile log(QDir::homePath()+"/RSC-Toolbar-diagnostic.log");
      if(log.open(QIODevice::Append|QIODevice::Text)){
@@ -606,14 +612,21 @@ class Toolbar : public QWidget {
   return true;
  }
  QSettings settings{"RSC","AntennaToolbar"};
+#include "ToolbarKeys.inc"
 public:
  Toolbar(){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.8 — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.9-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.8"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.9-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station; top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
+ routeKeys=loadRouteKeys(settings);
+ keysToggle=new QPushButton("Keys");keysToggle->setCheckable(true);
+ keysToggle->setAccessibleName("Enable or suspend global antenna hotkeys");
+ top->addWidget(keysToggle);
+ connect(keysToggle,&QPushButton::toggled,this,[this](bool){syncKeys();});
+ keysToggle->setStyleSheet("QPushButton:checked{background:#186044;color:#ccffe1;border:1px solid #60d9a1;}");
  auto *pin=new QPushButton("Pin"); pin->setCheckable(true); top->addWidget(pin);
  connect(pin,&QPushButton::toggled,this,[this](bool b){setWindowFlag(Qt::WindowStaysOnTopHint,b);show();});
  auto *single=new QPushButton("1 Radio"); single->setCheckable(true); top->addWidget(single); auto *dock=new QPushButton("Dock");
@@ -626,7 +639,6 @@ public:
   auto q=dockWindow(visibleWindows(),dockId);
   if(q.isEmpty()){
    dock->setText("Dock …");
-   dock->setToolTip("Waiting for a visible window on this desktop. Use the gear menu to choose a window.");
    return;
   }
   dock->setText("Dock ✓");
@@ -634,7 +646,6 @@ public:
   if(!scr) scr=screen();
   if(!scr) return;
   auto target=dockPosition(q,scr->availableGeometry(),minimumWidth(),height());
-  dock->setToolTip(target.intersects(q) ? "No room below: shorten the SDR window or use Pin." : "Following window. Click to detach.");
   if(geometry()!=target) setGeometry(target);
  };
  connect(timer,&QTimer::timeout,this,track);
@@ -647,14 +658,14 @@ public:
    timer->stop();
    dockId=0;
    dock->setText("Dock");
-   dock->setToolTip("Follow AetherSDR");
   }
  });
 #if !defined(Q_OS_WIN) && !defined(Q_OS_MAC)
  dock->setEnabled(false);
- dock->setToolTip("Auto Dock requires macOS");
 #endif
  auto *menu=new QPushButton("⚙"); top->addWidget(menu); auto *m=new QMenu(menu);
+ m->addAction("Antenna hotkeys…",this,[this]{editRouteKeys();});
+ m->addSeparator();
 #if defined(Q_OS_MAC) || defined(Q_OS_WIN)
  m->addAction("Dock to window…",this,[this,dock,track](){
   const auto windows=visibleWindows();
@@ -689,21 +700,22 @@ public:
  for(int i=0;i<letters.size();++i){QPixmap swatch(12,12);swatch.fill(QColor(colors[i]));auto *action=sliceMenu->addAction(QIcon(swatch),"Slice "+letters[i]);action->setCheckable(true);sliceGroup->addAction(action);action->setChecked(i==(r?1:0));connect(action,&QAction::triggered,slice,[select,i](){select(i);});}
  select(r?1:0);head->addWidget(slice);slices[r]=slice;
  freq[r]=new QLabel(r?"R2  ·  21.200.000  USB":"R1  ·  3.833.400  USB");head->addWidget(freq[r]);head->addStretch();
- auto *lock=new QPushButton("LOCK");lock->setToolTip("Manual lock (demo)");lock->setCheckable(true);head->addWidget(lock);locks[r]=lock;auto *ptt=new QPushButton("PTT TEST");ptt->setCheckable(true);ptt->hide(); auto *test=m->addAction(r?"Simulate PTT R2":"Simulate PTT R1");test->setCheckable(true);tests[r]=test;connect(test,&QAction::toggled,ptt,&QPushButton::setChecked);connect(ptt,&QPushButton::toggled,test,&QAction::setChecked);
+ auto *lock=new QPushButton("LOCK");lock->setCheckable(true);head->addWidget(lock);locks[r]=lock;auto *ptt=new QPushButton("PTT TEST");ptt->setCheckable(true);ptt->hide(); auto *test=m->addAction(r?"Simulate PTT R2":"Simulate PTT R1");test->setCheckable(true);tests[r]=test;connect(test,&QAction::toggled,ptt,&QPushButton::setChecked);connect(ptt,&QPushButton::toggled,test,&QAction::setChecked);
  auto *status=new QLabel("READY");head->addWidget(status);states[r]=status;
  auto *routes=new QWidget;demoRoutes[r]=routes;v->addWidget(routes);liveRoutes[r]=new QWidget;grids[r]=new QGridLayout(liveRoutes[r]);grids[r]->setContentsMargins(0,0,0,0);grids[r]->setSpacing(2);v->addWidget(liveRoutes[r]);liveRoutes[r]->hide();auto *g=new QGridLayout(routes);g->setContentsMargins(0,0,0,0);g->setSpacing(2);
- for(int j=0;j<2;j++){auto *label=new QLabel(j?"RX":"TX");label->setStyleSheet(j?"color:#639fea;font-weight:bold;":"color:#f36a66;font-weight:bold;");g->addWidget(label,j,0);auto *group=new QButtonGroup(routes);group->setExclusive(true);QStringList names=r?(j?QStringList{"SAME TX","15m EU","15m NA","15m SA","15m AS"}:QStringList{"15m EU","15m NA","15m SA","15m AS","15m VERT"}):(j?QStringList{"SAME TX","80m BVG NE","80m BVG SW","80m BVG NW","80m BVG SE"}:QStringList{"80m V NW","80m V NE","80m V SW","80m V SE","80m DIPOLE"});for(int i=0;i<names.size();i++){auto *b=new RouteButton(names[i]);b->setToolTip(names[i]);b->setCheckable(true);group->addButton(b,i);g->addWidget(b,j,i+1);b->setChecked(i==(j?0:r));}connect(station,&QComboBox::currentIndexChanged,group,[group,r,j](int){group->button(j?0:r)->setChecked(true);});}
+ for(int j=0;j<2;j++){auto *label=new QLabel(j?"RX":"TX");label->setStyleSheet(j?"color:#639fea;font-weight:bold;":"color:#f36a66;font-weight:bold;");g->addWidget(label,j,0);auto *group=new QButtonGroup(routes);group->setExclusive(true);QStringList names=r?(j?QStringList{"SAME TX","15m EU","15m NA","15m SA","15m AS"}:QStringList{"15m EU","15m NA","15m SA","15m AS","15m VERT"}):(j?QStringList{"SAME TX","80m BVG NE","80m BVG SW","80m BVG NW","80m BVG SE"}:QStringList{"80m V NW","80m V NE","80m V SW","80m V SE","80m DIPOLE"});for(int i=0;i<names.size();i++){auto *b=new RouteButton(names[i]);demoButtons[r][j].append(b);hookPosition(b,{r,j,i});b->setCheckable(true);group->addButton(b,i);g->addWidget(b,j,i+1);b->setChecked(i==(j?0:r));}connect(station,&QComboBox::currentIndexChanged,group,[group,r,j](int){group->button(j?0:r)->setChecked(true);});}
  auto refresh=[=](){routes->setEnabled(!lock->isChecked()&&!ptt->isChecked());status->setText(ptt->isChecked()?"INHIBIT":lock->isChecked()?"LOCKED":"READY");};connect(lock,&QPushButton::toggled,p,refresh);connect(ptt,&QPushButton::toggled,p,refresh);connect(station,&QComboBox::currentIndexChanged,p,[=](int){lock->setChecked(false);ptt->setChecked(false);});
  }
  auto *control=m->addAction("Enable LIVE antenna control");control->setCheckable(true);control->setEnabled(false);
- connect(control,&QAction::toggled,this,[this](bool b){armed=b;++generation;dueAt={};for(auto w:liveRoutes)w->setEnabled(false);poll();});
- m->addAction("Connect RSC Server",this,[this,control](){if(busy)return;bool ok=false;auto host=QInputDialog::getText(this,"RSC Server","Server IP or hostname:",QLineEdit::Normal,settings.value("server","192.168.1.100").toString(),&ok).trimmed();if(!ok||host.isEmpty())return;QUrl u("http://"+host);if(!u.isValid()||u.host().isEmpty()||!u.userInfo().isEmpty()||!u.path().isEmpty())return;base=u;settings.setValue("server",host);live=true;armed=false;{QSignalBlocker block(control);control->setChecked(false);}control->setEnabled(true);for(int r=0;r<2;r++){demoRoutes[r]->hide();liveRoutes[r]->show();locks[r]->hide();slices[r]->hide();tests[r]->setEnabled(false);}resetLive("WAIT");poll();});
+ connect(control,&QAction::toggled,this,[this](bool b){armed=b;if(!b)keysToggle->setChecked(false);++generation;dueAt={};for(auto w:liveRoutes)w->setEnabled(false);poll();});
+ m->addAction("Connect RSC Server",this,[this,control](){if(busy)return;bool ok=false;auto host=QInputDialog::getText(this,"RSC Server","Server IP or hostname:",QLineEdit::Normal,settings.value("server","192.168.1.100").toString(),&ok).trimmed();if(!ok||host.isEmpty())return;QUrl u("http://"+host);if(!u.isValid()||u.host().isEmpty()||!u.userInfo().isEmpty()||!u.path().isEmpty())return;keysToggle->setChecked(false);base=u;settings.setValue("server",host);live=true;armed=false;{QSignalBlocker block(control);control->setChecked(false);}control->setEnabled(true);for(int r=0;r<2;r++){demoRoutes[r]->hide();liveRoutes[r]->show();locks[r]->hide();slices[r]->hide();tests[r]->setEnabled(false);}resetLive("WAIT");poll();});
  clockLive.start();
  pollTimer.setSingleShot(true);
  pollTimer.setTimerType(Qt::PreciseTimer);
  connect(&pollTimer,&QTimer::timeout,this,[this](){poll();});
  connect(st,QOverload<int>::of(&QComboBox::currentIndexChanged),this,[this,control](int){
   chosenByUser=true;
+  keysToggle->setChecked(false);
   if(!live){
    link->setText("● DEMO / Connect RSC Server");
    return;
@@ -714,7 +726,7 @@ public:
   resetLive("WAIT");
   poll();
  });
- connect(single,&QPushButton::toggled,this,[this](bool b){panels[1]->setVisible(!b);});
+ connect(single,&QPushButton::toggled,this,[this](bool b){panels[1]->setVisible(!b);if(keysToggle->isChecked())syncKeys();});
  setStyleSheet("QWidget{background:#0d1722;color:#dce7ef;font-size:12px;} QFrame#panel{background:#10131f;border:1px solid #344b60;border-radius:3px;} QPushButton,QComboBox{background:#1d3043;border:1px solid #365069;border-radius:2px;padding:2px 6px;min-height:14px;font-weight:medium;} QPushButton#route{padding:1px 2px;} QPushButton:checked{background:#087eb7;border-color:#42b4e6;} QPushButton:disabled{color:#536273;} QLabel{background:transparent;} QMenu{background:#182939;color:#dce7ef;} QMenu::item:selected{background:#087eb7;}");
  auto *handle=new QLabel("↔");
  handle->setCursor(Qt::SizeHorCursor);
@@ -749,7 +761,7 @@ public:
    return QWidget::eventFilter(obj,event);
   }
   if(!docking && event->type()==QEvent::MouseButtonPress){auto *e=static_cast<QMouseEvent*>(event);if(e->button()==Qt::LeftButton && windowHandle()){windowHandle()->startSystemMove();return true;}}return QWidget::eventFilter(obj,event);}
- void closeEvent(QCloseEvent *e) override{closing=true;settings.setValue("geometryV03",saveGeometry());QWidget::closeEvent(e);QApplication::quit();}
+ void closeEvent(QCloseEvent *e) override{closing=true;nativeKeys.clear();settings.setValue("geometryV03",saveGeometry());QWidget::closeEvent(e);QApplication::quit();}
 };
 #ifdef RSC_OFFLINE_PANE_TEST
 #include "tests/QtPanel.inc"

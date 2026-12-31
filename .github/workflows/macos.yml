@@ -1,18 +1,44 @@
-name: macOS DMG
+name: Toolbar 0.4.9-test - macOS DMG
 on:
   push:
-    branches-ignore: ['test/toolbar-0.4.8-windows-x64']
+    branches: ['test/toolbar-0.4.9-global-keys']
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - run: brew install qt
-      - run: cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=Release
-      - run: cmake --build build --parallel
-      - run: '"$(brew --prefix qt)/bin/macdeployqt" build/RSCToolbar.app -dmg'
+      - name: Build and verify shortcuts and both panels offline
+        run: |
+          uname -m
+          cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)" -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3 --target RSCToolbar RSCPanelCheck
+          QT_QPA_PLATFORM=offscreen ./build/RSCPanelCheck
+      - name: Package and verify disk image
+        run: |
+          mkdir -p dist
+          cp -R build/RSCToolbar.app dist/
+          cp USO.txt dist/
+          "$(brew --prefix qt)/bin/macdeployqt" dist/RSCToolbar.app -codesign=-
+          codesign --verify --deep --strict dist/RSCToolbar.app
+          file dist/RSCToolbar.app/Contents/MacOS/RSCToolbar
+          dist/RSCToolbar.app/Contents/MacOS/RSCToolbar --offline-check
+          ln -s /Applications dist/Applications
+          hdiutil create -volname "RSC Toolbar 0.4.9-test" -srcfolder dist -format UDZO -ov build/RSCToolbar.dmg
+          hdiutil verify build/RSCToolbar.dmg
+          shasum -a 256 build/RSCToolbar.dmg
       - uses: actions/upload-artifact@v4
         with:
-          name: RSC-Antenna-Toolbar-macOS
+          name: RSC-Antenna-Toolbar-0.4.9-test-macOS
           path: build/RSCToolbar.dmg
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-mac
+          path: build/Toolbar-demo.png
