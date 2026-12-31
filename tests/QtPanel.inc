@@ -5,6 +5,9 @@
 int checkPanels(){
  Toolbar w;
  if(w.live)throw std::runtime_error("Expected offline window");
+ if(!w.keysToggle||w.keysToggle->isChecked()||w.keysStation!=1||w.st->currentData().toInt()!=1)
+  throw std::runtime_error("Unexpected shortcut state at startup");
+ std::cout << "BOOT PASS: STN 1, Keys off, offline" << std::endl;
  const QRect area(0,0,1920,1080), target(25,30,1100,620), alternateRect(20,30,900,450);
  const QList<DockWindow> samples{{"AetherSDR",301,target},{"ÆtherSDR",302,alternateRect},{"Other",303,area}};
  if(dockWindow(samples,0)!=target || dockWindow(samples,302)!=alternateRect ||

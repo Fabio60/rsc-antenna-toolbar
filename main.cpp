@@ -652,8 +652,8 @@ public:
  if(initialStation>=1&&initialStation<=16)st->setCurrentIndex(st->findData(initialStation));
  top->addStretch();
  auto *demo=new QLabel("● DEMO / OFFLINE"); demo->setStyleSheet("color:#d5b66d"); top->addWidget(demo);link=demo;
- loadStationKeys();
  keysToggle=new QPushButton("Keys");keysToggle->setCheckable(true);
+ loadStationKeys();
  keysToggle->setAccessibleName("Enable or suspend global antenna hotkeys");
  top->addWidget(keysToggle);
  connect(keysToggle,&QPushButton::toggled,this,[this](bool){syncKeys();});
