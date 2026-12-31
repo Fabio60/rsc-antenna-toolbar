@@ -40,6 +40,14 @@
         a3[0].value("rxAntenna").toString()=="15m SA" && a3[1].value("rxAntenna").toString()=="40m Dipolo","same frequency, separate antennas");
   check(Toolbar::radioBand(Toolbar::stationRadios(frame,2)[1])==0,"R2 unavailable");
   auto local=json.value("localStation").toObject();
+  auto duplicateRadio=local;
+  auto channels=local.value("radios").toArray();
+  channels.append(channels.at(0).toObject());
+  duplicateRadio.insert("radios",channels);
+  const auto repeated=Toolbar::stationFrame(QJsonObject{{"localStation",duplicateRadio}});
+  std::array<int,2> tallies{};
+  auto both=Toolbar::stationRadios(repeated,1,&tallies);
+  check(tallies[0]==2 && both[0].isEmpty() && tallies[1]==1 && !both[1].isEmpty(),"duplicate radio isolated");
   const auto localOnly=Toolbar::stationFrame(QJsonObject{{"localStation",local}});
   check(localOnly.online.size()==1 && localOnly.problem(1).isEmpty(),"local-only station");
   auto remote=json;remote.remove("localStation");

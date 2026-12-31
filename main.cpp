@@ -355,13 +355,15 @@ class Toolbar : public QWidget {
   }
   return frame;
  }
- static std::array<QJsonObject,2> stationRadios(const StationFrame &frame,int sid){
+ static std::array<QJsonObject,2> stationRadios(const StationFrame &frame,int sid,std::array<int,2> *counts=nullptr){
+  std::array<int,2> seen{};
+  if(counts)*counts=seen;
   std::array<QJsonObject,2> result{};
   if(!frame.problem(sid).isEmpty())return result;
   const auto selected=frame.online.value(sid);
   auto rows=selected.value("radios").toArray();
   if(rows.isEmpty())rows=selected.value("radio").toArray();
-  std::array<int,2> seen{};
+
   for(const auto v:rows){
    auto o=v.toObject();
    int n=ident(str(o,{"id","radio","radioNr","radioName","name"}));
@@ -370,6 +372,7 @@ class Toolbar : public QWidget {
     else result[n-1]=QJsonObject();
    }
   }
+  if(counts)*counts=seen;
   return result;
  }
  void updateStationChoices(const StationFrame &frame){
@@ -398,7 +401,8 @@ class Toolbar : public QWidget {
     return;
    }
    const auto previousRadios=radiosNow;
-   radiosNow=stationRadios(frame,sid);
+   std::array<int,2> seen{};
+   radiosNow=stationRadios(frame,sid,&seen);
    link->setText(armed?"● LIVE / CONTROL":"● LIVE / MONITOR");
    for(int r=0;r<2;++r){
     const auto &radio=radiosNow[r];
