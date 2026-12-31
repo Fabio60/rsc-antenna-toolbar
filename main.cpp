@@ -339,11 +339,16 @@ class Toolbar : public QWidget {
  };
  static StationFrame stationFrame(const QJsonObject &data){
   StationFrame frame;
-  auto arr=data.value("routedStations").toArray();
-  if(arr.isEmpty())arr=data.value("routed_stations").toArray();
-  auto local=data.value("localStation").toObject();
-  if(local.isEmpty())local=data.value("local_station").toObject();
-  if(!local.isEmpty())arr.append(local);
+  // Explicit routing is authoritative, even when the array is empty.
+  // localStation is a legacy primary-radio snapshot, not a routed STN.
+  auto routed=data.value("routedStations");
+  if(!routed.isArray())routed=data.value("routed_stations");
+  auto arr=routed.toArray();
+  if(!routed.isArray()){
+   auto local=data.value("localStation").toObject();
+   if(local.isEmpty())local=data.value("local_station").toObject();
+   if(!local.isEmpty())arr.append(local);
+  }
   for(const auto v:arr){
    auto o=v.toObject();
    int id=ident(str(o,{"station","id","stationLabel","label","name"}));
@@ -644,9 +649,9 @@ class Toolbar : public QWidget {
 public:
  explicit Toolbar(int initialStation=1){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.10-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.11-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.10-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.11-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station;
  if(initialStation>3&&initialStation<=16)st->addItem(QString("STN %1").arg(initialStation),initialStation);
  if(initialStation>=1&&initialStation<=16)st->setCurrentIndex(st->findData(initialStation));
