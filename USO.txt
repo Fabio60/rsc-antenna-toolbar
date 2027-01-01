@@ -1,4 +1,4 @@
-RSC Antenna Toolbar 0.4.11-test | macOS e Windows x64 | Toolbar autonoma
+RSC Antenna Toolbar 0.4.12-test | macOS e Windows x64 | Toolbar autonoma
 
 Mac: apri il DMG, copia RSCToolbar in Applicazioni e apri la copia.
 Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
@@ -70,3 +70,19 @@ Controllo a banco con trasmissione inibita, entrambe le STN in 80 o 160 m:
    bande diverse. L'RSC resta l'unica autorità per disponibilità e blocchi.
 Nessuna modifica al firmware o alle DLL DXLog. Se stai usando la Custom Form
 su STN 1, non serve avviare anche la toolbar autonoma sulla stessa stazione.
+
+0.4.12-test — disponibilità e conflitti
+Azzurro: selezione confermata disponibile. Ambra con lucchetto: selezione
+memorizzata ma non disponibile. RX, TX o RX/TX CONFLICT riguarda solo la radio
+interessata. Il tooltip mostra motivo e STN/radio segnalati dall'RSC, se noti.
+Grigio chiaro: disponibile ma non selezionata. Scuro: non disponibile.
+MONITOR mostra la disponibilità ma non abilita click o tasti. LAST indica
+un dato non aggiornato. L'indicazione non è una conferma di interlock PTT.
+La variazione di un'altra radio sulla stessa banda provoca una rilettura
+serializzata del contesto, anche a revisione invariata. La Toolbar non sceglie
+un'alternativa e non deduce che una risorsa sia libera da una sola frequenza.
+
+Prova in sola ricezione, TX inibito: lascia STN1 e STN3 in 20m, STN2 su USA.
+Porta solo STN2 fuori banda 20m. Verifica USA su entrambe le barre rispetto
+alla risposta del controller: libera solo con available=true. Riporta STN2
+sui 20m e verifica occupazione e proprietario. Non attivare CONTROL per il test.

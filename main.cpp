@@ -74,6 +74,7 @@ class RouteButton final : public QPushButton {
  // A network lock is not an antenna availability change. Draw the confirmed
  // route while input is inhibited; only the requested button gets a rim.
  bool waiting=false, refreshing=false, stale=false, available=true, managed=false;
+ QString routeTip,routeReason;
  QVariantAnimation fade;
  qreal level=0;
  static QColor blend(const QColor &a,const QColor &b,qreal t){
@@ -83,10 +84,22 @@ class RouteButton final : public QPushButton {
  }
 public:
  int antennaId=-1;
+ void describeRoute(const QString &reason,const QString &tip){
+  routeReason=reason;routeTip=tip;
+  setAccessibleDescription(reason);
+  if(toolTip()!=tip)setToolTip(tip);
+ }
+ // Selection, controller availability and local input authority are independent.
+ bool inConflict() const {return managed && !stale && isChecked() && !available;}
+ bool routeFree() const {return managed && !stale && available;}
+
  void setWaiting(bool on){if(waiting!=on){waiting=on;update();}}
  void setReading(bool on,bool last){
   if(refreshing==on && stale==last)return;
-  refreshing=on;stale=last;update();
+  refreshing=on;stale=last;
+  if(last){setToolTip(QString());setAccessibleDescription("LAST · unavailable data");}
+  else {setToolTip(routeTip);setAccessibleDescription(routeReason);}
+  update();
  }
  void applyRoute(int id,bool usable,bool allow,bool selected,bool animate){
   managed=true;
@@ -127,17 +140,19 @@ protected:
  }
  void paintEvent(QPaintEvent *) override {
   const bool enabled=isEnabled();
-  const bool dim=!enabled && !(refreshing&&available);
+  const bool dim=managed ? !routeFree() : !enabled;
+  const bool conflict=inConflict();
   const bool hover=enabled && underMouse();
   const qreal t=managed?level:(isChecked()?1.0:0.0);
   QColor base=dim?QColor("#162535"):hover?QColor("#29445a"):QColor("#1c3043");
   QColor fill=blend(base,stale?QColor("#324254"):QColor("#0878aa"),t);
   QColor edge=blend(hover?QColor("#58809b"):QColor("#365069"),
                     stale?QColor("#64798a"):QColor("#45c9ee"),t);
+  if(conflict){fill=QColor("#654012");edge=QColor("#ffb33f");}
   if(enabled && isDown())fill=fill.darker(114);
   if(waiting)edge=QColor("#ffc96b");
   else if(hasFocus()&&enabled&&window()->testAttribute(Qt::WA_KeyboardFocusChange))edge=edge.lighter(135);
-  const QColor ink=stale&&isChecked()?QColor("#bdcbd8"):
+  const QColor ink=conflict?QColor("#ffda94"):stale&&isChecked()?QColor("#bdcbd8"):
                    dim&&!isChecked()?QColor("#728399"):t>0.5?QColor("#ffffff"):QColor("#dce8f2");
   QPainter p(this);
   p.setRenderHint(QPainter::Antialiasing);
@@ -148,7 +163,22 @@ protected:
   p.setPen(QPen(edge,1));
   p.drawRoundedRect(QRectF(rect()).adjusted(.5,.5,-.5,-.5),2.5,2.5);
   p.setPen(ink);
-  const int room=qMax(0,width()-6);
+  // Vector padlock: no emoji/font dependency, reserve space only in paint.
+  QRect captionRect=rect().adjusted(3,0,-3,0);
+  if(conflict){
+   const qreal x=width()<36 ? (width()-9)*.5 : 5, y=height()*.5;
+   p.save();
+   p.setPen(QPen(QColor("#ffca66"),1.5));
+   p.setBrush(Qt::NoBrush);
+   p.drawRoundedRect(QRectF(x+2,y-6,5,8),2.5,2.5);
+   p.setPen(Qt::NoPen);
+   p.setBrush(QColor("#ffca66"));
+   p.drawRoundedRect(QRectF(x,y-1,9,7),1,1);
+   p.restore();
+   if(width()<36)return;
+   captionRect.adjust(14,0,0,0);
+  }
+  const int room=qMax(0,captionRect.width());
   QString caption=text();
   // Prefer "BVG NW" to four indistinguishable "80m BVG…" captions.
   if(fontMetrics().horizontalAdvance(caption)>room){
@@ -157,7 +187,7 @@ protected:
    if(match.hasMatch())caption.remove(0,match.capturedLength());
    caption=fontMetrics().elidedText(caption,Qt::ElideMiddle,room);
   }
-  p.drawText(rect(),Qt::AlignCenter|Qt::TextSingleLine,caption);
+  p.drawText(captionRect,Qt::AlignCenter|Qt::TextSingleLine,caption);
  }
 };
 class Toolbar : public QWidget {
@@ -180,6 +210,7 @@ class Toolbar : public QWidget {
  static int ident(QString s){auto m=QRegularExpression("(\\d+)$").match(s);return m.hasMatch()?m.captured(1).toInt():0;}
  void request(QString path,QByteArray body,std::function<void(QJsonObject,bool)> done,QUrlQuery query=QUrlQuery()){
  QUrl u=base;u.setPath(path);u.setQuery(query);QNetworkRequest req(u);req.setTransferTimeout(4000);req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+ if(body.isEmpty())req.setAttribute(QNetworkRequest::CacheLoadControlAttribute,QNetworkRequest::AlwaysNetwork);
  QNetworkReply *reply;if(body.isEmpty())reply=net.get(req);else{req.setHeader(QNetworkRequest::ContentTypeHeader,"application/x-www-form-urlencoded");reply=net.post(req,body);}
  auto started=QDateTime::currentMSecsSinceEpoch();
  connect(reply,&QNetworkReply::finished,this,[this,reply,done,started](){
@@ -274,6 +305,24 @@ class Toolbar : public QWidget {
   bool operator==(const View &) const = default;
  };
  std::array<View,2> shown{};
+ std::array<int,2> conflictMask{}; // bit 0 = TX, bit 1 = RX
+ void panelStatus(int r,QString state,bool warn=false){
+  auto *label=states[r];
+  if(label->property("routeWarning").toBool()!=warn){
+   label->setProperty("routeWarning",warn);
+   label->setStyleSheet(warn?QStringLiteral("color:#ffc669;font-weight:bold;"):QString());
+  }
+  if(label->text()!=state)label->setText(state);
+ }
+ void routeStatus(int r,bool tx,const QString &normal){
+  const int bits=conflictMask[r];
+  if(bits==0 || normal!="LIVE"){
+   panelStatus(r,tx?QStringLiteral("TX"):normal);
+   return;
+  }
+  const QString side=bits==1?"TX":bits==2?"RX":"RX/TX";
+  panelStatus(r,(tx?QStringLiteral("TX · "):QString())+side+" CONFLICT",true);
+ }
  std::array<std::array<QList<RouteButton*>,2>,2> buttons{};
  QPointer<RouteButton> pending;
  int pendingRadio=-1;
@@ -294,6 +343,7 @@ class Toolbar : public QWidget {
   buttons[r]={};
   for(int col=1;col<grids[r]->columnCount();++col)grids[r]->setColumnStretch(col,0);
   shown[r]=View{};
+  conflictMask[r]=0;
   stalePanel[r]=false;
   while(grids[r]->count()>0){
    auto *item=grids[r]->takeAt(0);
@@ -303,11 +353,11 @@ class Toolbar : public QWidget {
   liveRoutes[r]->setEnabled(false);
  }
  void resetLive(QString status){
-  radiosNow={};dueAt={};urgent={};liveRevision=QJsonValue();nextLiveCheck=0;
+  radiosNow={};peerViews={};dueAt={};urgent={};liveRevision=QJsonValue();nextLiveCheck=0;
   for(int r=0;r<2;++r){
    clearGrid(r);
    freq[r]->setText(QString("R%1 · —").arg(r+1));
-   states[r]->setText(status);
+   panelStatus(r,status);
   }
   link->setText("● LIVE / "+status);
  }
@@ -315,10 +365,10 @@ class Toolbar : public QWidget {
   endWait(r);
   refreshLook(r,false,true);
   liveRoutes[r]->setEnabled(false);
-  states[r]->setText(shown[r].lf ? QString("LAST · ")+reason : reason);
+  panelStatus(r,shown[r].lf ? QString("LAST · ")+reason : reason);
  }
  void lostStation(const QString &status){
-  radiosNow={};dueAt={};urgent={};
+  radiosNow={};peerViews={};dueAt={};urgent={};
   for(int r=0;r<2;++r){
    hold(r,status);
    freq[r]->setText(QString("R%1 · —").arg(r+1));
@@ -380,6 +430,28 @@ class Toolbar : public QWidget {
   if(counts)*counts=seen;
   return result;
  }
+ using BandPeers=QMap<int,QJsonArray>;
+ std::array<BandPeers,2> peerViews{};
+ static BandPeers bandPeers(const StationFrame &frame,int sid,int r,int lf){
+  BandPeers peers;
+  if(!lf)return peers;
+  for(auto it=frame.online.cbegin();it!=frame.online.cend();++it){
+   const auto radios=stationRadios(frame,it.key());
+   for(int k=0;k<2;++k){
+    const auto &radio=radios[k];
+    if((it.key()==sid && k==r)||radioBand(radio)!=lf)continue;
+    peers.insert(it.key()*2+k,QJsonArray{isTx(radio),radio.value("rxAntenna"),
+       radio.value("txAntenna"),radio.value("antennaState"),radio.value("antennaStatus")});
+   }
+  }
+  return peers;
+ }
+ bool peersChanged(const StationFrame &frame,int sid,int r,int lf){
+  const auto peers=bandPeers(frame,sid,r,lf);
+  if(peerViews[r]==peers)return false;
+  peerViews[r]=peers;
+  return true;
+ }
  void updateStationChoices(const StationFrame &frame){
   QSignalBlocker block(st);
   for(int id=1;id<=16;++id)
@@ -414,7 +486,10 @@ class Toolbar : public QWidget {
     double khz=rxKHz(radio);
     const int lf=radioBand(radio);
     const bool contextChanged=radioBand(previousRadios[r])!=lf || isTx(previousRadios[r])!=isTx(radio);
-    if(!lf||contextChanged)dueAt[r]=0;
+    // A peer can leave the band without changing this radio or slotRevision.
+    // Invalidate only the affected grid. The next serialized GET decides.
+    const bool sharedChanged=peersChanged(frame,sid,r,lf);
+    if(!lf||contextChanged||sharedChanged)dueAt[r]=0;
     urgent[r]=lf && (contextChanged || changedRoute(previousRadios[r],radio) || dueAt[r]==0);
     if(!lf){
      hold(r,seen[r]>1?"CONFLICT":khz<=0?"NO DATA":"OUT OF BAND");
@@ -429,11 +504,14 @@ class Toolbar : public QWidget {
       // disabled palette. A failed GET still goes through hold().
       refreshLook(r,true);
       liveRoutes[r]->setEnabled(false);
-      states[r]->setText("WAIT");
+      if(!conflictMask[r])panelStatus(r,"WAIT");
      }else hold(r,"WAIT");
     }
     freq[r]->setText(khz>0?QString("R%1 · %2 kHz %3").arg(r+1).arg(khz,0,'f',3).arg(str(radio,{"mode","radioMode","radio_mode"})):QString("R%1 · —").arg(r+1));
-    if(isTx(radio)){states[r]->setText("TX");liveRoutes[r]->setEnabled(false);}
+    if(isTx(radio)){
+     if(!stalePanel[r])routeStatus(r,true,"LIVE");
+     liveRoutes[r]->setEnabled(false);
+    }
    }
    if(clockLive.elapsed()<nextLiveCheck){fetchRoutes(sid,ticket,true);return;}
    nextLiveCheck=clockLive.elapsed()+900;
@@ -507,7 +585,7 @@ class Toolbar : public QWidget {
   const bool passive=state=="MONITOR_ONLY"||state=="PASSIVE_ONLY";
   const bool unresolved=state.startsWith("NO_MOAS")||state.contains("SNAPSHOT")||state=="NO_RADIO_DATA";
   const bool valid=radioBand(radio)==lf && !mismatch && !passive && !unresolved;
-  states[r]->setText(tx?"TX":mismatch?"FREQ MISMATCH":passive?"MONITOR ONLY":unresolved?"NO SNAPSHOT":"LIVE");
+  const QString status=mismatch?"FREQ MISMATCH":passive?"MONITOR ONLY":unresolved?"NO SNAPSHOT":"LIVE";
   int rx=-1,txid=-1;
   for(const auto v:profile.value("slots").toArray()){
    auto o=v.toObject();
@@ -533,6 +611,7 @@ class Toolbar : public QWidget {
   endWait(r);
   refreshLook(r,false);
   if(shown[r]==next){
+   routeStatus(r,tx,status);
    confirmedAt[r]=clockLive.elapsed();
    liveRoutes[r]->setEnabled(valid&&!tx);
    return true;
@@ -562,6 +641,7 @@ class Toolbar : public QWidget {
    for(int col=1;col<=columns;++col)g->setColumnStretch(col,1);
   }
   shown[r]=next;
+  conflictMask[r]=0;
   confirmedAt[r]=clockLive.elapsed();
   for(int j=0;j<2;j++){
    if(!reuse){
@@ -587,12 +667,21 @@ class Toolbar : public QWidget {
     ++col;
     const int authoritative=j?rx:txid;
     const bool selected=authoritative>=0?authoritative==id:flag(o.value(j?"rxSelected":"txSelected"));
-    b->applyRoute(id,flag(o.value("available")),next.control,selected,reuse);
+    const bool usable=flag(o.value("available"));
+    b->applyRoute(id,usable,next.control,selected,reuse);
+    if(selected && !usable)conflictMask[r]|=1<<j;
     auto reason=str(o,{"reason","availabilityReason"});
     const int owner=num(o.value("ownerStation")), ownerRadio=num(o.value("ownerRadio"));
-    if(!flag(o.value("available")) && owner>0 && ownerRadio>0)
-     reason+=QString(" S%1/R%2").arg(owner).arg(ownerRadio);
-    b->setAccessibleDescription(reason);
+    QString tip;
+    if(!usable){
+     if(reason.isEmpty())reason="UNAVAILABLE";
+     tip=name+QString(" · ")+(j?"RX":"TX")+" · "+reason;
+     if(owner>0 && ownerRadio>0){
+      reason+=QString(" S%1/R%2").arg(owner).arg(ownerRadio);
+      tip+=QString(" · STN%1 R%2").arg(owner).arg(ownerRadio);
+     }
+    }
+    b->describeRoute(reason,tip);
     const QString detail=QString("%1 | S%2/R%3 | LF %4 | %5 | ID %6 | available=%7 | selected=%8 | RX=%9 TX=%10 | revision=%11 | reason=%12")
       .arg(name).arg(sid).arg(r+1).arg(lf).arg(j?"RX":"TX").arg(id)
       .arg(flag(o.value("available"))?"true":"false").arg(selected?"true":"false")
@@ -637,6 +726,7 @@ class Toolbar : public QWidget {
    }
    if(!reuse&&col==1)g->addWidget(new QLabel("—"),j,1);
   }
+  routeStatus(r,tx,status);
   liveRoutes[r]->setEnabled(valid&&!tx);
   return true;
  }
@@ -649,9 +739,9 @@ class Toolbar : public QWidget {
 public:
  explicit Toolbar(int initialStation=1){
  net.setProxy(QNetworkProxy(QNetworkProxy::NoProxy));
- setWindowTitle("RSC Antenna Toolbar v0.4.11-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
+ setWindowTitle("RSC Antenna Toolbar v0.4.12-test — DEMO"); setWindowFlags(Qt::Window | Qt::FramelessWindowHint); setMinimumWidth(800);
  auto *root=new QVBoxLayout(this); root->setContentsMargins(5,3,5,3); root->setSpacing(3);
- auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.11-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
+ auto *top=new QHBoxLayout; root->addLayout(top); auto *grip=new QLabel("RSC  Antenna Control  ·  v0.4.12-test"); grip->setStyleSheet("color:#58bfdc;font-weight:bold;"); grip->setCursor(Qt::SizeAllCursor); grip->installEventFilter(this); top->addWidget(grip);
  auto *station=new QComboBox; for(int i=1;i<=3;++i)station->addItem(QString("STN %1").arg(i),i); top->addWidget(station);st=station;
  if(initialStation>3&&initialStation<=16)st->addItem(QString("STN %1").arg(initialStation),initialStation);
  if(initialStation>=1&&initialStation<=16)st->setCurrentIndex(st->findData(initialStation));
