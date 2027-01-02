@@ -1,13 +1,13 @@
-name: Toolbar 0.4.12-test - Windows x64
+name: Toolbar 0.4.13-test - Windows x64
 on:
   push:
-    branches: ['test/toolbar-0.4.12-antenna-conflicts']
+    branches: ['test/toolbar-0.4.13-ctrl-shift']
   workflow_dispatch:
 permissions:
   contents: read
 env:
   QT_VERSION: '6.8.3'
-  VERSION: '0.4.12-test'
+  VERSION: '0.4.13-test'
 jobs:
   windows:
     runs-on: windows-2022
@@ -59,8 +59,8 @@ jobs:
           Get-FileHash "$dest/RSCToolbar.exe" -Algorithm SHA256 | Format-List
       - uses: actions/upload-artifact@v4
         with:
-          name: RSC-Antenna-Toolbar-0.4.12-test-Windows-x64
-          path: RSCToolbar-0.4.12-test-Windows-x64/
+          name: RSC-Antenna-Toolbar-0.4.13-test-Windows-x64
+          path: RSCToolbar-0.4.13-test-Windows-x64/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:

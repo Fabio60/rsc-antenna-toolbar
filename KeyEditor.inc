@@ -2,30 +2,70 @@
 // have already been released. No key is recorded outside this dialog.
 class CaptureAntennaKey final : public QDialog {
  QLabel *feedback;
+ QToolButton *ctrlBox,*shiftBox;
+ Qt::KeyboardModifiers held=Qt::NoModifier;
+ Qt::KeyboardModifiers picked()const{
+  Qt::KeyboardModifiers flags;
+  if(ctrlBox->isChecked())flags|=RouteChord::physicalCtrl();
+  if(shiftBox->isChecked())flags|=Qt::ShiftModifier;
+  return flags;
+ }
+ void preview(){
+  const auto flags=RouteChord::bits(held|picked());
+  feedback->setText(flags<0?QStringLiteral("Reserved modifier. Try Ctrl or Shift."):
+                    flags?RouteChord::prefix(flags)+QStringLiteral("…   Press the final key"):
+                          QStringLiteral("Waiting for a key…"));
+ }
 public:
  RouteChord value;
  CaptureAntennaKey(QWidget *parent,RouteSlot p):QDialog(parent){
   setWindowTitle(p.label());
   auto *lay=new QVBoxLayout(this);
-  lay->addWidget(new QLabel("Press a function key, a numeric keypad key or a combination.",this));
-  feedback=new QLabel("Esc cancels. Avoid keys used for logging, PTT or macros.",this);
-  lay->addWidget(feedback);
-  setMinimumWidth(420);
+  lay->addWidget(new QLabel("Hold or click Ctrl / Shift, then press a letter, digit, F-key or keypad key.",this));
+  auto *line=new QHBoxLayout;
+  lay->addLayout(line);
+  auto toggle=[&](const QString &name){
+   auto *b=new QToolButton(this);
+   b->setText(name);b->setFocusPolicy(Qt::NoFocus);b->setCheckable(true);
+   b->setMinimumSize(76,30);
+   b->setStyleSheet("QToolButton:checked{background:#186044;color:#ccffe1;}");
+   line->addWidget(b);
+   connect(b,&QToolButton::toggled,this,[this]{preview();});
+   return b;
+  };
+  ctrlBox=toggle("Ctrl");shiftBox=toggle("Shift");
+  feedback=new QLabel(this);
+  feedback->setObjectName("comboPreview");
+  feedback->setStyleSheet("font-weight:bold;");
+  line->addWidget(feedback,1);
+  lay->addWidget(new QLabel("Esc cancels. Avoid keys used for PTT, logging or macros.",this));
+  setMinimumWidth(440);preview();
  }
 protected:
  bool event(QEvent *e)override{
   if(e->type()==QEvent::ShortcutOverride){e->accept();return true;}
+  if(e->type()==QEvent::WindowDeactivate){held=Qt::NoModifier;preview();}
   return QDialog::event(e);
+ }
+ void keyReleaseEvent(QKeyEvent *e)override{
+  e->accept();
+  if(e->isAutoRepeat())return;
+  const auto part=RouteChord::modifierKey(e->key());
+  if(part!=Qt::NoModifier){held.setFlag(part,false);preview();}
  }
  void keyPressEvent(QKeyEvent *e)override{
   e->accept();
   if(e->isAutoRepeat())return;
-  const auto k=e->key();
-  if(k==Qt::Key_Escape){reject();return;}
-  if(k==Qt::Key_Shift||k==Qt::Key_Control||k==Qt::Key_Meta||k==Qt::Key_Alt)return;
-  value=RouteChord::capture(*e);
+  if(e->key()==Qt::Key_Escape){reject();return;}
+  const auto part=RouteChord::modifierKey(e->key());
+  if(part!=Qt::NoModifier){
+   held|=part;preview();return;
+  }
+  // Held is preview-only. A missing release must not make a plain
+  // letter a shortcut. Only the key event and explicit toggles count.
+  value=RouteChord::capture(*e,picked());
   if(!value.valid()){
-   feedback->setText("Try F1–F20, Num 0–9 or a modifier + letter or digit.");
+   feedback->setText("Try Ctrl+1, Shift+2, F9 or Num 1.");
    return;
   }
   accept();
@@ -52,7 +92,9 @@ class RouteKeyEditor final : public QDialog {
    return;
   }
   draft.insert(pos,capture.value);
-  note->setText("Press Save to store changes. Click Keys on the toolbar to activate.");
+  if(capture.value.modifiers==4)
+   note->setText("Shift: this shortcut also applies while typing. Avoid keys used by your logger.");
+  else note->setText("Press Save to store changes. Click Keys on the toolbar to activate.");
   refresh();
  }
 public:

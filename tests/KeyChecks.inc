@@ -2,6 +2,80 @@
  {
   auto require=[](bool ok,const char *label){if(!ok)throw std::runtime_error(label);};
   const RouteSlot pos{0,1,0}, other{1,1,0}, txpos{0,0,0};
+  // Synthetic events are sent only to a local Qt widget, never to the OS.
+  {
+#ifdef Q_OS_MAC
+   const int one=0x12, vkB=0x0b, vkF=0x65,ctrlKey=Qt::Key_Meta;
+#else
+   const int one=0x31,vkB=0x42,vkF=0x78,ctrlKey=Qt::Key_Control;
+#endif
+   const auto ctrl=RouteChord::physicalCtrl();
+   const auto shift=Qt::ShiftModifier;
+   const auto both=ctrl|shift;
+   auto record=[&](int key,Qt::KeyboardModifiers m,int vk){
+    QKeyEvent e(QEvent::KeyPress,key,m,0,quint32(vk),0);
+    return RouteChord::capture(e);
+   };
+   auto send=[](QDialog &d,int key,Qt::KeyboardModifiers m,int vk,bool down=true,bool repeat=false){
+    QKeyEvent e(down?QEvent::KeyPress:QEvent::KeyRelease,key,m,0,quint32(vk),0,QString(),repeat);
+    QApplication::sendEvent(&d,&e);
+   };
+   const auto shiftB=record(Qt::Key_B,shift,vkB);
+   const auto bang=record(Qt::Key_Exclam,shift,one);
+   require(shiftB.valid()&&shiftB.modifiers==4&&shiftB.display=="Shift+B","Shift+letter");
+   require(bang.valid()&&bang.vk==one&&bang.modifiers==4&&bang.display=="Shift+1","Shift+number row");
+   const auto ctrlB=record(Qt::Key_B,ctrl,vkB);
+   const auto ctrlShift=record(Qt::Key_Exclam,both,one);
+   require(ctrlB.valid()&&ctrlB.modifiers==2&&ctrlB.display=="Ctrl+B","physical Ctrl");
+   require(ctrlShift.valid()&&ctrlShift.modifiers==6&&ctrlShift.display=="Ctrl+Shift+1","combined chord");
+   require(!record(Qt::Key_1,Qt::NoModifier,one).valid(),"plain digit");
+   require(!record(Qt::Key_A,Qt::GroupSwitchModifier|ctrl,65).valid(),"group switch");
+   require(!record(Qt::Key_Shift,shift,0x38).valid()&&!record(ctrlKey,ctrl,0x3b).valid(),"modifier-only");
+   require(!record(Qt::Key_Shift,ctrl,one).valid(),"no fake digit on modifier");
+   require(record(Qt::Key_F9,both,vkF).modifiers==6,"Ctrl+Shift+F9");
+#ifdef Q_OS_MAC
+   require(record(Qt::Key_B,Qt::ControlModifier,vkB).modifiers==8,"Command not physical Ctrl");
+   require(record(Qt::Key_A,ctrl,0).valid(),"Mac virtual zero is A");
+   require(record(Qt::Key_QuoteDbl,shift,0x13).display=="Shift+2","Italian Shift+2");
+   require(record(Qt::Key_Ampersand,shift,0x16).display=="Shift+6","Mac 6 / 5");
+#elif defined(Q_OS_WIN)
+   require(!record(Qt::Key_B,Qt::MetaModifier,vkB).valid(),"do not reserve the Windows key");
+   require(record(Qt::Key_QuoteDbl,shift,0x32).display=="Shift+2","Italian Shift+2");
+#endif
+   CaptureAntennaKey modal(nullptr,pos);
+   auto *preview=modal.findChild<QLabel*>("comboPreview");
+   require(preview!=nullptr,"preview label");
+   send(modal,ctrlKey,Qt::NoModifier,0);
+   require(preview->text().startsWith("Ctrl+")&&!modal.value.valid(),"Ctrl preview, no command");
+   send(modal,Qt::Key_Shift,ctrl,0);
+   require(preview->text().startsWith("Ctrl+Shift+")&&modal.result()!=QDialog::Accepted,"Ctrl+Shift waits");
+   send(modal,Qt::Key_Exclam,both,one,true,true);
+   require(!modal.value.valid(),"no repeats");
+   send(modal,Qt::Key_Exclam,both,one);
+   require(modal.result()==QDialog::Accepted && modal.value.sameKey(ctrlShift),"modal keyboard assignment");
+   CaptureAntennaKey drop(nullptr,pos);
+   send(drop,ctrlKey,Qt::NoModifier,0);
+   send(drop,ctrlKey,Qt::NoModifier,0,false);
+   send(drop,Qt::Key_B,Qt::NoModifier,vkB);
+   require(!drop.value.valid(),"modifier release must not latch");
+   send(drop,Qt::Key_Escape,Qt::NoModifier,0);
+   require(drop.result()==QDialog::Rejected,"escape");
+   CaptureAntennaKey picked(nullptr,pos);
+   const auto buttons=picked.findChildren<QToolButton*>();
+   require(buttons.size()==2,"modifier buttons");
+   for(auto *button:buttons)button->click();
+   send(picked,Qt::Key_1,Qt::NoModifier,one);
+   require(picked.result()==QDialog::Accepted && picked.value.sameKey(ctrlShift)
+        && picked.value.display==ctrlShift.display,"click and physical agree");
+   AntennaKeyMap variants;variants.insert(pos,bang);variants.insert(txpos,ctrlShift);
+   variants.insert(other,ctrlB);
+   require(duplicateKey(variants,other,picked.value)==txpos.label(),"physical duplicate across rows");
+   QSettings temp("combo.ini",QSettings::IniFormat);saveRouteKeys(temp,1,variants);
+   const auto saved=loadRouteKeys(temp,1);
+   require(saved.size()==3 && saved.value(pos).sameKey(bang) && saved.value(txpos).sameKey(ctrlShift)
+        && saved.value(other).sameKey(ctrlB) && loadRouteKeys(temp,3).isEmpty(),"combos survive save by STN");
+   std::cout<<"MODIFIERS PASS: Ctrl+B, Shift+B, Shift+1, Ctrl+Shift+1/F9, preview, release, toggle, duplicates, save"<<std::endl;
+  }
   QKeyEvent bare(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,0,65,0);
   require(!RouteChord::capture(bare).valid(),"plain letter");
   QKeyEvent f(QEvent::KeyPress,Qt::Key_F9,Qt::ControlModifier|Qt::ShiftModifier|Qt::AltModifier,
@@ -180,6 +254,16 @@
     native.clear();
     std::cout<<"NATIVE KEYS PASS: register, release, re-register"<<std::endl;
    }else std::cout<<"NATIVE KEYS NOT TESTED: no registration on this runner"<<std::endl;
+#if defined(Q_OS_WIN) || defined(Q_OS_MAC)
+   for(int mask:{2,4,6}){
+    auto test=trial;test.modifiers=mask;test.display=RouteChord::prefix(mask)+"F9";
+    AntennaKeyMap keys;keys.insert(pos,test);
+    const auto problem=native.bind(keys);
+    native.clear();
+    std::cout<<"NATIVE "<<test.display.toStdString()
+        <<(problem.isEmpty()?" REGISTERED/RELEASED":" UNAVAILABLE (OS or key in use)")<<std::endl;
+   }
+#endif
   }
 
   Toolbar k;

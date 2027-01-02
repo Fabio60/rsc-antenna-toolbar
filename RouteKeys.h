@@ -30,9 +30,71 @@ struct RouteChord {
 #endif
  }
  bool sameKey(const RouteChord &b)const{return vk==b.vk && modifiers==b.modifiers;}
- static RouteChord capture(const QKeyEvent &e){
-  const int k=e.key();
-  auto m=e.modifiers();
+ // Saved format and native registrations both use physical modifiers.
+ static Qt::KeyboardModifier physicalCtrl(){
+#ifdef Q_OS_MAC
+  return Qt::MetaModifier; // in Qt's default mapping, Qt Control means Command
+#else
+  return Qt::ControlModifier;
+#endif
+ }
+ static Qt::KeyboardModifier modifierKey(int key){
+  switch(key){
+   case Qt::Key_Shift:return Qt::ShiftModifier;
+   case Qt::Key_Control:return Qt::ControlModifier;
+   case Qt::Key_Meta:return Qt::MetaModifier;
+   case Qt::Key_Alt:return Qt::AltModifier;
+   default:return Qt::NoModifier;
+  }
+ }
+ static int bits(Qt::KeyboardModifiers m){
+  if(m.testFlag(Qt::GroupSwitchModifier))return -1;
+  int b=(m.testFlag(Qt::AltModifier)?1:0)|(m.testFlag(physicalCtrl())?2:0)|
+        (m.testFlag(Qt::ShiftModifier)?4:0);
+#ifdef Q_OS_MAC
+  if(m.testFlag(Qt::ControlModifier))b|=8;
+#else
+  if(m.testFlag(Qt::MetaModifier))return -1;
+#endif
+  return b;
+ }
+ static QString prefix(int b){
+  if(b<0)return {};
+  QString s;
+  if(b&2)s+="Ctrl+";
+  if(b&1)s+="Alt+";
+  if(b&4)s+="Shift+";
+  if(b&8)s+="Cmd+";
+  return s;
+ }
+ // A shifted 1 can arrive as Key_Exclam. Store the key code, not the
+ // translated character, and name it after the main-row digit.
+ static int baseKey(int key,quint32 native,Qt::KeyboardModifiers m){
+  if(!m.testFlag(Qt::KeypadModifier) && m.testFlag(Qt::ShiftModifier) &&
+     !(key>=Qt::Key_A&&key<=Qt::Key_Z) && !(key>=Qt::Key_F1&&key<=Qt::Key_F24)){
+#ifdef Q_OS_MAC
+   // macOS virtual keycodes for the number row on IT/US keyboards.
+   switch(native){
+    case 0x1d:return Qt::Key_0; case 0x12:return Qt::Key_1;
+    case 0x13:return Qt::Key_2; case 0x14:return Qt::Key_3;
+    case 0x15:return Qt::Key_4; case 0x17:return Qt::Key_5;
+    case 0x16:return Qt::Key_6; case 0x1a:return Qt::Key_7;
+    case 0x1c:return Qt::Key_8; case 0x19:return Qt::Key_9;
+   }
+#else
+   if(native>=0x30 && native<=0x39)return int(native); // Windows VK_0..VK_9
+#endif
+  }
+  return key;
+ }
+ static RouteChord capture(const QKeyEvent &e,Qt::KeyboardModifiers picked=Qt::NoModifier){
+  if(e.type()!=QEvent::KeyPress || e.isAutoRepeat() || modifierKey(e.key())!=Qt::NoModifier)return {};
+  const auto native=e.nativeVirtualKey();
+  if(native>255)return {};
+  const auto m=e.modifiers()|(picked&(physicalCtrl()|Qt::ShiftModifier));
+  const int mods=bits(m);
+  if(mods<0)return {};
+  const int k=baseKey(e.key(),native,m);
   const bool pad=m.testFlag(Qt::KeypadModifier);
   const bool functionKey=k>=Qt::Key_F1 && k<=Qt::Key_F24;
   const bool digit=k>=Qt::Key_0 && k<=Qt::Key_9;
@@ -40,24 +102,12 @@ struct RouteChord {
   const bool padOp=pad&&(k==Qt::Key_Plus||k==Qt::Key_Minus||k==Qt::Key_Asterisk||
                          k==Qt::Key_Slash||k==Qt::Key_Period||k==Qt::Key_Comma);
   if(!functionKey&&!digit&&!letter&&!padOp)return {};
-  if(m.testFlag(Qt::GroupSwitchModifier))return {};
-  int mods=(m.testFlag(Qt::AltModifier)?1:0)|(m.testFlag(Qt::ShiftModifier)?4:0);
-#ifdef Q_OS_MAC
-  // Qt's default mapping on macOS: Control is Command and Meta is Control.
-  mods|=(m.testFlag(Qt::MetaModifier)?2:0)|(m.testFlag(Qt::ControlModifier)?8:0);
-#else
-  if(m.testFlag(Qt::MetaModifier))return {};
-  mods|=m.testFlag(Qt::ControlModifier)?2:0;
-#endif
-  // Leave ordinary typing and frequency entry alone. Single F and numeric
-  // keypad keys are allowed; alphanumerics on the main keyboard need a chord.
-  if(!functionKey && !pad && !(mods&11))return {};
-  const auto native=e.nativeVirtualKey();
-  if(native>255)return {};
-  auto label=QKeySequence(e.keyCombination()).toString(QKeySequence::NativeText);
-  if(pad && !label.contains("Num",Qt::CaseInsensitive))label.prepend("Num ");
-  return {int(native),mods,label};
+  if(!functionKey && !pad && !mods)return {};
+  const auto base=QKeySequence(QKeyCombination(Qt::NoModifier,Qt::Key(k))).toString(QKeySequence::NativeText);
+  if(base.isEmpty())return {};
+  return {int(native),mods,prefix(mods)+(pad?QStringLiteral("Num "):QString())+base};
  }
+
 };
 using AntennaKeyMap=QMap<RouteSlot,RouteChord>;
 

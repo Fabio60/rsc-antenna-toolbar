@@ -1,4 +1,4 @@
-RSC Antenna Toolbar 0.4.12-test | macOS e Windows x64 | Toolbar autonoma
+RSC Antenna Toolbar 0.4.13-test | macOS e Windows x64 | Toolbar autonoma
 
 Mac: apri il DMG, copia RSCToolbar in Applicazioni e apri la copia.
 Windows x64: estrai TUTTA la cartella e avvia RSCToolbar.exe. Non spostare
@@ -37,9 +37,19 @@ TASTI GLOBALI / MAC E WINDOWS - R1 TX, R1 RX, R2 TX, R2 RX
 2. Clic destro su un pulsante abilitato oppure ⚙ > Antenna hotkeys…
 3. Doppio clic sulla riga (oppure Set key…), premi il tasto e poi Save.
    Un esempio: Num 1 per R1 / RX / #1, Num 2 per R1 / RX / #2.
-   Sono ammessi i tasti funzione, il tastierino numerico e le combinazioni
-   con Ctrl o Alt (anche Cmd sul Mac). Le lettere e le cifre della tastiera
-   principale, da sole, rimangono libere. Evita macro, PTT e tasti del log.
+   Tieni premuto Ctrl o Shift. Appare subito Ctrl+… o Shift+…; aggiungi
+   il tasto finale. Per esempio Ctrl+1, Shift+2, Ctrl+Shift+3 oppure Ctrl+F9.
+   In alternativa seleziona Ctrl e/o Shift con il mouse nella finestra di
+   registrazione, poi premi il solo tasto finale. Funziona anche se una macro
+   o il sistema trattengono la combinazione mentre la stai programmando.
+   Premi Esc per annullare. Ctrl e Shift, soli o assieme senza un tasto
+   finale, non cambiano antenna. Il Ctrl fisico del Mac è distinto da Cmd.
+   Per Shift+cifra usa la fila sopra le lettere. Shift sul tastierino potrebbe
+   inviare un tasto di navigazione: non è convertito in un tasto numerico.
+   Le funzioni F1–F24 e il tastierino numerico possono restare senza modificatori.
+   Le lettere e cifre principali da sole non si assegnano. Evita i tasti di
+   PTT e le macro. Shift+lettera riserva anche la maiuscola quando digiti nel
+   log con Keys acceso: in contest preferisci Ctrl+Shift+cifra se è libera.
 4. Attiva Keys (verde). Ora puoi scrivere in un’altra applicazione e
    selezionare le antenne senza cliccare sulla Toolbar. Finché Keys è attivo,
    le combinazioni assegnate sono riservate alla Toolbar. Premi di nuovo Keys
@@ -70,6 +80,14 @@ Controllo a banco con trasmissione inibita, entrambe le STN in 80 o 160 m:
    bande diverse. L'RSC resta l'unica autorità per disponibilità e blocchi.
 Nessuna modifica al firmware o alle DLL DXLog. Se stai usando la Custom Form
 su STN 1, non serve avviare anche la toolbar autonoma sulla stessa stazione.
+
+0.4.13-test — registrazione Ctrl e Shift
+L'editor mostra i modificatori fisici mentre li tieni premuti. Puoi anche
+selezionarli col mouse. Il preview non comanda le antenne: Save memorizza,
+Keys attiva, LIVE richiede sempre il consenso separato. I profili delle
+stazioni restano invariati. Ogni combinazione va provata prima in DEMO.
+Se Windows o macOS negano la registrazione, scegli un'altra combinazione.
+Nessuna modifica alla DLL DXLog o all'RSC.
 
 0.4.12-test — disponibilità e conflitti
 Azzurro: selezione confermata disponibile. Ambra con lucchetto: selezione
